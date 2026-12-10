@@ -13,6 +13,7 @@ import {
   parseAttackStatExpr,
   parseSkillValue,
   parseStatNumber,
+  parseWeaponAbilities,
   removeDieById,
   removeSelectedDice,
   requiredWoundRoll,
@@ -50,6 +51,7 @@ export function buildAttackContext({
   modelCount,
   kind = 'ranged',
   deferWeaponPick = false,
+  damageTargets = null,
 }) {
   const attacksStat = weapon?.a || '1';
   const strength = parseStatNumber(weapon?.s, 4);
@@ -63,6 +65,20 @@ export function buildAttackContext({
     1,
     Number(weapon?.firers) || Number(modelCount) || Number(weapon?.count) || 1,
   );
+  const weaponAbilities = parseWeaponAbilities(weapon?.keywords);
+  const targets =
+    Array.isArray(damageTargets) && damageTargets.length
+      ? damageTargets
+      : [
+          {
+            unitId: targetUnit?.id || null,
+            name: targetUnit?.name || 'Target',
+            woundsPerModel:
+              targetUnit?.woundsPerModel || parseStatNumber(targetUnit?.stats?.W, 1) || 1,
+            woundCapacity: null,
+            woundsTaken: 0,
+          },
+        ];
   return {
     mode: 'attack',
     kind,
@@ -76,6 +92,7 @@ export function buildAttackContext({
     weaponName: weapon?.displayName || weapon?.name || 'Weapon',
     weapon,
     weapons: weapons || [],
+    weaponAbilities,
     attacksStat,
     modelCount: firers,
     attackCount: 0,
@@ -92,8 +109,81 @@ export function buildAttackContext({
     fnp: fnp || null,
     saveProfile,
     deferWeaponPick: !!deferWeaponPick,
-    targetWoundsPerModel: targetUnit?.woundsPerModel || parseStatNumber(targetUnit?.stats?.W, 1) || 1,
+    targetWoundsPerModel: targets[0]?.woundsPerModel || targetUnit?.woundsPerModel || parseStatNumber(targetUnit?.stats?.W, 1) || 1,
+    damageTargets: targets,
+    pendingLethalWounds: 0,
+    pendingDevastating: 0,
+    sustainedExtraHits: 0,
   };
+}
+
+/** Build remaining model wound buckets: bodyguard models first, then leaders. */
+export function buildGroupWoundBuckets(damageTargets) {
+  const models = [];
+  for (const t of damageTargets || []) {
+    if (!t?.unitId) continue;
+    const wpm = Math.max(1, Number(t.woundsPerModel) || 1);
+    let remaining =
+      t.woundCapacity != null
+        ? Math.max(0, Number(t.woundCapacity) - (Number(t.woundsTaken) || 0))
+        : wpm * 40;
+    while (remaining > 0) {
+      const w = Math.min(wpm, remaining);
+      models.push({ unitId: t.unitId, name: t.name || t.unitId, wounds: w });
+      remaining -= w;
+    }
+  }
+  return models;
+}
+
+/**
+ * Allocate felt damage per unsaved attack with no spill within an attack's D.
+ * After bodyguard models are gone, further attacks go to leaders in damageTargets order.
+ */
+export function allocateDamageAcrossGroup({
+  unsavedCount,
+  damageStat,
+  feltFlags,
+  perAttack,
+  damageTargets,
+}) {
+  const models = buildGroupWoundBuckets(damageTargets);
+  const byUnit = new Map();
+  const logLines = [];
+  let woundsApplied = 0;
+  let feltIndex = 0;
+
+  for (let a = 0; a < unsavedCount; a++) {
+    const rawD = perAttack?.[a] != null ? perAttack[a] : rollDamageCharacteristic(damageStat);
+    let felt = rawD;
+    if (feltFlags) {
+      felt = 0;
+      for (let p = 0; p < rawD; p++) {
+        if (feltFlags[feltIndex++]) felt += 1;
+      }
+    }
+    if (!models.length) {
+      logLines.push(`Attack ${a + 1}: D${rawD} — no models left (excess lost).`);
+      continue;
+    }
+    const target = models[0];
+    const applied = Math.min(target.wounds, felt);
+    target.wounds -= applied;
+    woundsApplied += applied;
+    byUnit.set(target.unitId, (byUnit.get(target.unitId) || 0) + applied);
+    const lost = felt - applied;
+    logLines.push(
+      `Attack ${a + 1}: D${rawD}${feltFlags ? ` → ${felt} felt` : ''} → ${applied} to ${target.name}${lost ? ` (${lost} lost, no spill)` : ''}${target.wounds <= 0 ? ' — model destroyed' : ` (${target.wounds}W left)`}.`,
+    );
+    if (target.wounds <= 0) models.shift();
+  }
+
+  const allocations = [...byUnit.entries()].map(([unitId, wounds]) => ({
+    unitId,
+    woundsApplied: wounds,
+    name: (damageTargets || []).find((t) => t.unitId === unitId)?.name || unitId,
+  }));
+  return { woundsApplied, allocations, logLines, modelsLeft: models.length };
 }
 
 export function openAttackDicePanel(context, { deferRoll = true } = {}) {
@@ -583,6 +673,7 @@ export function dicePanelReducer(panel, action) {
       const needWound = requiredWoundRoll(strength, panel.context.toughness);
       const saveProfile = resolveSaveProfile(panel.context.rawSv, weapon?.ap, panel.context.rawInv);
       const firers = Math.max(1, Number(weapon.firers) || Number(weapon.count) || 1);
+      const weaponAbilities = parseWeaponAbilities(weapon.keywords);
       const ctx = {
         ...panel.context,
         attackerUnitId: weapon.unitId || panel.context.attackerUnitId,
@@ -590,6 +681,7 @@ export function dicePanelReducer(panel, action) {
         weaponIndex: weapon.weaponIndex ?? Number(action.weaponIndex) ?? 0,
         weapon,
         weaponName: weapon.displayName || weapon.name,
+        weaponAbilities,
         attacksStat: weapon.a || '1',
         modelCount: firers,
         strength,
@@ -599,13 +691,19 @@ export function dicePanelReducer(panel, action) {
         damage: weapon.d || '1',
         saveProfile,
         deferWeaponPick: false,
+        pendingLethalWounds: 0,
+        pendingDevastating: 0,
+        sustainedExtraHits: 0,
       };
+      const abilityNote = weaponAbilities.labels.length
+        ? ` · ${weaponAbilities.labels.join(', ')}`
+        : '';
       return withAnnotated({
         ...panel,
         context: ctx,
         log: [
           ...(panel.log || []),
-          `Weapon selected: ${weapon.name} ×${weapon.count || firers} (A ${weapon.a}, ${kind === 'melee' ? 'WS' : 'BS'} ${weapon.ws || weapon.bs}, S ${weapon.s}, AP ${weapon.ap}, D ${weapon.d}) — ${firers} firer${firers === 1 ? '' : 's'}.`,
+          `Weapon selected: ${weapon.name} ×${weapon.count || firers} (A ${weapon.a}, ${kind === 'melee' ? 'WS' : 'BS'} ${weapon.ws || weapon.bs}, S ${weapon.s}, AP ${weapon.ap}, D ${weapon.d}) — ${firers} firer${firers === 1 ? '' : 's'}${abilityNote}.`,
         ],
       });
     }
@@ -614,6 +712,45 @@ export function dicePanelReducer(panel, action) {
       if (panel.mode !== 'attack' || panel.stage !== 'weapon') return panel;
       if (!panel.context?.weapon) return panel;
       return beginWeaponAttacks({ ...panel.context, deferWeaponPick: false, pos: panel.pos });
+    }
+
+    case 'DICE_RESOLVE_SUSTAINED': {
+      if (panel.mode !== 'attack' || panel.stage !== 'hit') return panel;
+      if (panel.context?.sustainedResolved) return panel;
+      const abilities =
+        panel.context.weaponAbilities || parseWeaponAbilities(panel.context.weapon?.keywords);
+      const x = Number(abilities.sustainedHits) || 0;
+      if (x <= 0) return panel;
+      const need = panel.context.needHit;
+      const mod = Number(panel.modifier) || 0;
+      const { critical } = countPoolResults(panel.pool, need, mod, 'test');
+      const extra = critical * x;
+      if (!extra) {
+        return withAnnotated({
+          ...panel,
+          context: { ...panel.context, sustainedResolved: true, weaponAbilities: abilities },
+          log: [...(panel.log || []), 'No critical hits — Sustained Hits adds nothing.'],
+        });
+      }
+      // Face 5 = successful hit that is not a critical (unmodified 6)
+      let pool = panel.pool || [];
+      for (let i = 0; i < extra; i++) {
+        pool = [...pool, { ...createDie(5), sustained: true }];
+      }
+      return withAnnotated({
+        ...panel,
+        pool,
+        context: {
+          ...panel.context,
+          sustainedResolved: true,
+          sustainedExtraHits: extra,
+          weaponAbilities: abilities,
+        },
+        log: [
+          ...(panel.log || []),
+          `Sustained Hits ${x}: ${critical} crit${critical === 1 ? '' : 's'} → +${extra} hit die${extra === 1 ? '' : 's'} added to tray.`,
+        ],
+      });
     }
 
     case 'DICE_ADVANCE_STAGE': {
@@ -641,47 +778,138 @@ export function dicePanelReducer(panel, action) {
       if (panel.stage === 'hit') {
         const need = panel.context.needHit;
         const mod = Number(panel.modifier) || 0;
+        const abilities = panel.context.weaponAbilities || parseWeaponAbilities(panel.context.weapon?.keywords);
         const { success, critical } = countPoolResults(panel.pool, need, mod, 'test');
-        // Fresh roll for each hit — do not carry hit faces into wound
-        const pool = createDicePool(success);
+        const sustainedX = Number(abilities.sustainedHits) || 0;
+        // If player already added sustained dice to tray, they're in `success` — don't double-count
+        const sustainedExtra =
+          sustainedX > 0 && !panel.context.sustainedResolved ? critical * sustainedX : 0;
+        const lethalAuto = abilities.lethalHits ? critical : 0;
+        // Crits with Lethal skip wound rolls; Sustained extras are extra hits that still wound-roll
+        const woundRolls = Math.max(0, success - lethalAuto) + sustainedExtra;
+        const pool = createDicePool(woundRolls);
+        const logBits = [
+          `${success} hit${success === 1 ? '' : 's'} (${critical} crit).`,
+        ];
+        if (sustainedExtra) {
+          logBits.push(
+            `Sustained Hits ${sustainedX}: +${sustainedExtra} hit${sustainedExtra === 1 ? '' : 's'} from ${critical} crit${critical === 1 ? '' : 's'}.`,
+          );
+        }
+        if (lethalAuto) {
+          logBits.push(
+            `Lethal Hits: ${lethalAuto} crit hit${lethalAuto === 1 ? '' : 's'} auto-wound (skip wound roll).`,
+          );
+        }
+        logBits.push(
+          woundRolls
+            ? `Re-rolled ${woundRolls} dice to wound on ${panel.context.needWound}+.`
+            : 'No wound rolls needed.',
+        );
         return withAnnotated({
           ...panel,
           stage: 'wound',
           modifier: 0,
           pool,
-          summary: { ...panel.summary, hits: success, critHits: critical },
-          log: [
-            ...(panel.log || []),
-            `${success} hit${success === 1 ? '' : 's'} (${critical} crit). Re-rolled ${success} dice to wound on ${panel.context.needWound}+.`,
-          ],
+          context: {
+            ...panel.context,
+            weaponAbilities: abilities,
+            pendingLethalWounds: lethalAuto,
+            sustainedExtraHits: sustainedExtra,
+          },
+          summary: {
+            ...panel.summary,
+            hits: success + sustainedExtra,
+            critHits: critical,
+            sustainedExtra,
+            lethalAutoWounds: lethalAuto,
+          },
+          log: [...(panel.log || []), logBits.join(' ')],
         });
       }
 
       if (panel.stage === 'wound') {
         const need = panel.context.needWound;
         const mod = Number(panel.modifier) || 0;
+        const abilities = panel.context.weaponAbilities || parseWeaponAbilities(panel.context.weapon?.keywords);
         const { success, critical } = countPoolResults(panel.pool, need, mod, 'test');
+        const lethalAuto = Number(panel.context.pendingLethalWounds) || 0;
+        // Lethal auto-wounds are not critical wounds (cannot trigger Devastating)
+        const devastatingCount = abilities.devastatingWounds ? critical : 0;
+        const normalWounds = Math.max(0, success - devastatingCount) + lethalAuto;
         const save = panel.context.saveProfile;
-        // Fresh roll for each wound — defender save dice
-        const pool = createDicePool(success);
-        return withAnnotated({
+        const logBits = [
+          `${success} wound${success === 1 ? '' : 's'} from rolls (${critical} crit)${lethalAuto ? ` + ${lethalAuto} Lethal auto-wound${lethalAuto === 1 ? '' : 's'}` : ''}.`,
+        ];
+        if (devastatingCount) {
+          logBits.push(
+            `Devastating Wounds: ${devastatingCount} crit wound${devastatingCount === 1 ? '' : 's'} skip save (mortal D each).`,
+          );
+        }
+        const nextBase = {
           ...panel,
-          stage: 'save',
           modifier: 0,
-          pool,
-          summary: { ...panel.summary, wounds: success, critWounds: critical },
-          log: [
-            ...(panel.log || []),
-            `${success} wound${success === 1 ? '' : 's'} (${critical} crit). Re-rolled ${success} save dice — ${save.label}.`,
-          ],
-        });
+          context: {
+            ...panel.context,
+            weaponAbilities: abilities,
+            pendingDevastating: devastatingCount,
+            pendingLethalWounds: 0,
+          },
+          summary: {
+            ...panel.summary,
+            wounds: success + lethalAuto,
+            critWounds: critical,
+            devastatingWounds: devastatingCount,
+          },
+          log: [...(panel.log || []), logBits.join(' ')],
+        };
+
+        if (normalWounds > 0) {
+          return withAnnotated({
+            ...nextBase,
+            stage: 'save',
+            pool: createDicePool(normalWounds),
+            log: [
+              ...nextBase.log.slice(0, -1),
+              `${logBits.join(' ')} Re-rolled ${normalWounds} save dice — ${save.label}.`,
+            ],
+          });
+        }
+
+        // No armor saves — only Devastating mortals (if any)
+        const unsaved = devastatingCount;
+        if (!unsaved) {
+          return withAnnotated({
+            ...nextBase,
+            stage: 'done',
+            pool: [],
+            applyResult: { woundsApplied: 0, allocations: [] },
+            log: [...nextBase.log, 'No wounds remaining. No damage.'],
+          });
+        }
+        if (panel.context.fnp) {
+          const { dice, perAttack, rawDamage } = buildFnpPoolFromUnsaved(unsaved, panel.context.damage);
+          return withAnnotated({
+            ...nextBase,
+            stage: 'fnp',
+            pool: dice,
+            fnpPerAttack: perAttack,
+            summary: { ...nextBase.summary, saved: 0, unsaved: 0, damageRaw: rawDamage },
+            log: [
+              ...nextBase.log,
+              `${unsaved} Devastating → re-rolled ${rawDamage} FNP dice (${panel.context.fnp}+).`,
+            ],
+          });
+        }
+        return finalizeDamage(nextBase, unsaved, 0, null);
       }
 
       if (panel.stage === 'save') {
         const need = panel.context.saveProfile?.need ?? panel.context.save;
         const mod = stageModifier(panel);
         const { success, fail } = countPoolResults(panel.pool, need, mod, 'save');
-        const unsaved = fail;
+        const devastating = Number(panel.context.pendingDevastating) || 0;
+        const unsaved = fail + devastating;
 
         if (!unsaved) {
           return withAnnotated({
@@ -689,13 +917,12 @@ export function dicePanelReducer(panel, action) {
             stage: 'done',
             pool: [],
             summary: { ...panel.summary, saved: success, unsaved: 0, damageRaw: 0, damageFelt: 0 },
-            applyResult: { woundsApplied: 0 },
+            applyResult: { woundsApplied: 0, allocations: [] },
             log: [...(panel.log || []), `All ${success} wounds saved. No damage.`],
           });
         }
 
         if (panel.context.fnp) {
-          // New D rolls + new FNP dice per damage point
           const { dice, perAttack, rawDamage } = buildFnpPoolFromUnsaved(unsaved, panel.context.damage);
           return withAnnotated({
             ...panel,
@@ -706,17 +933,17 @@ export function dicePanelReducer(panel, action) {
             summary: {
               ...panel.summary,
               saved: success,
-              unsaved,
+              unsaved: fail,
+              devastatingWounds: devastating,
               damageRaw: rawDamage,
             },
             log: [
               ...(panel.log || []),
-              `${unsaved} unsaved wound${unsaved === 1 ? '' : 's'} → re-rolled ${rawDamage} FNP dice (${panel.context.fnp}+ per damage point).`,
+              `${fail} unsaved${devastating ? ` + ${devastating} Devastating` : ''} → ${unsaved} damage attack${unsaved === 1 ? '' : 's'} → re-rolled ${rawDamage} FNP dice (${panel.context.fnp}+ per damage point).`,
             ],
           });
         }
 
-        // No FNP — allocate damage now
         return finalizeDamage(panel, unsaved, success, null);
       }
 
@@ -724,9 +951,11 @@ export function dicePanelReducer(panel, action) {
         const need = panel.context.fnp;
         const mod = Number(panel.modifier) || 0;
         const { fail, success, annotated } = countPoolResults(panel.pool, need, mod, 'fnp');
-        // FNP success = ignore; fail = felt. Build felt flags in tray order.
         const feltFlags = annotated.filter((d) => !d.removed).map((d) => !d.success);
-        return finalizeDamage(panel, panel.summary?.unsaved || 0, panel.summary?.saved || 0, feltFlags, {
+        const attackCount =
+          panel.fnpPerAttack?.length ||
+          (Number(panel.summary?.unsaved) || 0) + (Number(panel.context?.pendingDevastating) || 0);
+        return finalizeDamage(panel, attackCount, panel.summary?.saved || 0, feltFlags, {
           fnpIgnored: success,
           fnpFelt: fail,
         });
@@ -757,57 +986,17 @@ export function dicePanelReducer(panel, action) {
 
 function finalizeDamage(panel, unsaved, saved, feltFlags, fnpMeta = {}) {
   const perAttack = panel.fnpPerAttack;
-  const logLines = [];
-  let woundsApplied = 0;
+  const { woundsApplied, allocations, logLines } = allocateDamageAcrossGroup({
+    unsavedCount: unsaved,
+    damageStat: panel.context.damage,
+    feltFlags,
+    perAttack,
+    damageTargets: panel.context.damageTargets,
+  });
 
-  // Rebuild per-attack felt damage
-  if (feltFlags && perAttack?.length) {
-    let idx = 0;
-    const wpm = panel.context.targetWoundsPerModel || 1;
-    // Approximate remaining as large pool; actual apply uses ADJUST with computed total
-    // Simulate allocation
-    const models = [];
-    // Use a generous model strip from unsaved * maxD — real capacity applied in reducer
-    for (let i = 0; i < unsaved * 4 + 8; i++) models.push(wpm);
-
-    for (let a = 0; a < unsaved; a++) {
-      const rawD = perAttack[a] || 1;
-      let felt = 0;
-      for (let p = 0; p < rawD; p++) {
-        if (feltFlags[idx++]) felt += 1;
-      }
-      if (!models.length) {
-        logLines.push(`Attack ${a + 1}: excess lost.`);
-        continue;
-      }
-      const applied = Math.min(models[0], felt);
-      models[0] -= applied;
-      woundsApplied += applied;
-      logLines.push(
-        `Attack ${a + 1}: D${rawD} → ${felt} after FNP → ${applied} applied${felt > applied ? `, ${felt - applied} lost (no spill)` : ''}.`,
-      );
-      if (models[0] <= 0) models.shift();
-    }
-  } else {
-    // No FNP — roll D per unsaved and allocate with no spill
-    const wpm = panel.context.targetWoundsPerModel || 1;
-    const models = [];
-    for (let i = 0; i < unsaved * 4 + 8; i++) models.push(wpm);
-    for (let a = 0; a < unsaved; a++) {
-      const rawD = rollDamageCharacteristic(panel.context.damage);
-      if (!models.length) {
-        logLines.push(`Attack ${a + 1}: D${rawD} excess lost.`);
-        continue;
-      }
-      const applied = Math.min(models[0], rawD);
-      models[0] -= applied;
-      woundsApplied += applied;
-      logLines.push(
-        `Attack ${a + 1}: D${rawD} → ${applied} applied${rawD > applied ? `, ${rawD - applied} lost (no spill)` : ''}.`,
-      );
-      if (models[0] <= 0) models.shift();
-    }
-  }
+  const allocNote = allocations
+    .map((a) => `${a.woundsApplied}W → ${a.name}`)
+    .join('; ');
 
   return withAnnotated({
     ...panel,
@@ -822,6 +1011,7 @@ function finalizeDamage(panel, unsaved, saved, feltFlags, fnpMeta = {}) {
     },
     applyResult: {
       woundsApplied,
+      allocations,
       targetPlayer: panel.context.targetPlayer,
       targetUnitId: panel.context.targetUnitId,
     },
@@ -829,7 +1019,7 @@ function finalizeDamage(panel, unsaved, saved, feltFlags, fnpMeta = {}) {
     log: [
       ...(panel.log || []),
       ...logLines,
-      `Total wounds to apply: ${woundsApplied}.`,
+      `Total wounds to apply: ${woundsApplied}${allocNote ? ` (${allocNote})` : ''}.`,
     ],
   });
 }

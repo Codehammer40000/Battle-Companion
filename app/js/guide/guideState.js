@@ -4,6 +4,7 @@ import {
   normalizeArmy,
   getUnitInitialModelCount,
   getUnitWoundCapacityFromUnit,
+  getUnitWoundsPerModel,
   getRemainingModelsFromUnit,
   findKeywordRule,
   buildKeywordRuleIndex,
@@ -1003,6 +1004,35 @@ export function guideReducer(state, action) {
         ? Math.max(1, Number(weapon.firers) || Number(weapon.count) || 1)
         : 1;
 
+      const targetArmy = state[target.player]?.army;
+      const targetAttachments = state.leaderAttachments?.[target.player] || {};
+      const targetGroup = getUnitGroupInfo(targetArmy, targetAttachments, target.unitId);
+      // Bodyguard first, then leaders — damage spills to leaders only after bodyguard models are gone
+      const damageTargets = [];
+      for (const id of targetGroup.unitIds) {
+        const u = findUnitInArmy(targetArmy, id);
+        if (!u) continue;
+        const capacity = getUnitWoundCapacity(u);
+        const taken = getUnitWoundsTaken(state, target.player, id);
+        if (isUnitDead(state, target.player, id) || capacity - taken <= 0) continue;
+        damageTargets.push({
+          unitId: id,
+          name: u.name,
+          woundsPerModel: getUnitWoundsPerModel(u),
+          woundCapacity: capacity,
+          woundsTaken: taken,
+        });
+      }
+      if (!damageTargets.length) {
+        damageTargets.push({
+          unitId: targetUnit.id,
+          name: targetUnit.name,
+          woundsPerModel: getUnitWoundsPerModel(targetUnit),
+          woundCapacity: getUnitWoundCapacity(targetUnit),
+          woundsTaken: getUnitWoundsTaken(state, target.player, targetUnit.id),
+        });
+      }
+
       const context = buildAttackContext({
         attackerPlayer: active.player,
         attackerUnit,
@@ -1014,6 +1044,7 @@ export function guideReducer(state, action) {
         modelCount: weapon ? modelCount : weapons[0]?.firers || 1,
         kind,
         deferWeaponPick: !weapon,
+        damageTargets,
       });
       return { ...state, dicePanel: refineDicePanel(openAttackDicePanel(context, { deferRoll: !weapon })) };
     }
@@ -1135,6 +1166,7 @@ export function guideReducer(state, action) {
     case 'DICE_REROLL_ALL':
     case 'DICE_PICK_WEAPON':
     case 'DICE_START_HITS':
+    case 'DICE_RESOLVE_SUSTAINED':
     case 'DICE_ADVANCE_STAGE':
     case 'DICE_REROLL_LD':
       return { ...state, dicePanel: dicePanelReducer(state.dicePanel, action) };
@@ -1520,24 +1552,71 @@ export function guideReducer(state, action) {
 
     case 'ADJUST_UNIT_WOUNDS': {
       const { player, unitId, delta } = action;
-      const unit = findUnitInArmy(state[player]?.army, unitId);
+      const army = state[player]?.army;
+      const unit = findUnitInArmy(army, unitId);
       if (!unit) return state;
 
-      const capacity = getUnitWoundCapacity(unit);
-      const current = getUnitWoundsTaken(state, player, unitId);
-      const nextWounds = Math.max(0, Math.min(capacity, current + delta));
-      const woundDead = applyWoundDeadState(state, player, unitId, nextWounds, capacity);
+      const deltaN = Number(delta) || 0;
+      const attachments = state.leaderAttachments?.[player] || {};
+      const group = getUnitGroupInfo(army, attachments, unitId);
+      // Bodyguard first in group.unitIds; spill remaining positive damage to leaders after bodyguard is full
+      const order =
+        deltaN > 0
+          ? group.unitIds
+          : [unitId];
 
-      let next = {
+      let remaining = deltaN;
+      const woundsMap = { ...(state.unitWounds?.[player] || {}) };
+      let deadUnits = state.deadUnits;
+      let woundKilledUnits = state.woundKilledUnits;
+
+      for (const id of order) {
+        if (remaining === 0) break;
+        const u = findUnitInArmy(army, id);
+        if (!u) continue;
+        const capacity = getUnitWoundCapacity(u);
+        const current = woundsMap[id] ?? 0;
+        if (remaining > 0) {
+          const room = Math.max(0, capacity - current);
+          if (room <= 0) continue;
+          const apply = Math.min(room, remaining);
+          const nextWounds = current + apply;
+          woundsMap[id] = nextWounds;
+          remaining -= apply;
+          const dead = applyWoundDeadState(
+            { ...state, deadUnits, woundKilledUnits },
+            player,
+            id,
+            nextWounds,
+            capacity,
+          );
+          deadUnits = dead.deadUnits;
+          woundKilledUnits = dead.woundKilledUnits;
+        } else {
+          const nextWounds = Math.max(0, current + remaining);
+          woundsMap[id] = nextWounds;
+          remaining = 0;
+          const dead = applyWoundDeadState(
+            { ...state, deadUnits, woundKilledUnits },
+            player,
+            id,
+            nextWounds,
+            capacity,
+          );
+          deadUnits = dead.deadUnits;
+          woundKilledUnits = dead.woundKilledUnits;
+        }
+      }
+
+      return syncBattleMapModels({
         ...state,
         unitWounds: {
           ...(state.unitWounds || { player1: {}, player2: {} }),
-          [player]: { ...(state.unitWounds?.[player] || {}), [unitId]: nextWounds },
+          [player]: woundsMap,
         },
-        deadUnits: woundDead.deadUnits,
-        woundKilledUnits: woundDead.woundKilledUnits,
-      };
-      return syncBattleMapModels(next);
+        deadUnits,
+        woundKilledUnits,
+      });
     }
 
     case 'TOGGLE_BATTLE_SHOCK': {

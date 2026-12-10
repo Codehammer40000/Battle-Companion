@@ -44,6 +44,31 @@ export function parseStatNumber(raw, fallback = null) {
 }
 
 /**
+ * Parse weapon keyword string for attack-sequence abilities.
+ * e.g. "Lethal Hits, Sustained Hits 2, Devastating Wounds"
+ */
+export function parseWeaponAbilities(keywords) {
+  const text = String(keywords || '');
+  const sustainedMatch = text.match(/sustained\s*hits\s*(\d+)/i);
+  const sustainedHits = sustainedMatch
+    ? Math.max(0, Number(sustainedMatch[1]) || 0)
+    : /sustained\s*hits/i.test(text)
+      ? 1
+      : 0;
+  return {
+    lethalHits: /lethal\s*hits/i.test(text),
+    devastatingWounds: /devastating\s*wounds/i.test(text),
+    sustainedHits,
+    raw: text.trim(),
+    labels: [
+      sustainedHits > 0 ? `Sustained Hits ${sustainedHits}` : null,
+      /lethal\s*hits/i.test(text) ? 'Lethal Hits' : null,
+      /devastating\s*wounds/i.test(text) ? 'Devastating Wounds' : null,
+    ].filter(Boolean),
+  };
+}
+
+/**
  * Parse Attacks characteristic.
  * Fixed "4" → fixed. "D6" / "D3" / "2D6" / "D6+3" → random expression.
  */

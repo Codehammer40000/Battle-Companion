@@ -3350,6 +3350,25 @@ tr.weapon-row-selected td {
   color: var(--text-dim);
 }
 
+.dice-weapon-abilities {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-top: 0.2rem;
+}
+
+.dice-ability-chip {
+  display: inline-block;
+  padding: 0.1rem 0.4rem;
+  border: 1px solid rgba(212, 168, 83, 0.4);
+  border-radius: 2px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #ffe6a8;
+  background: rgba(212, 168, 83, 0.12);
+}
+
 .dice-weapon-picker {
   display: flex;
   flex-wrap: wrap;

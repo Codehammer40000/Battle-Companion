@@ -70,8 +70,20 @@ function rulesStrip(panel) {
   if (panel.mode === 'advance') {
     return `<span>1D6 added to Move</span><span>Click = remove · Right-click = select · Add die if needed</span>`;
   }
-  if (panel.stage === 'hit' || panel.stage === 'wound') {
-    return `<span>1s always fail</span><span>6s always critical</span><span>Click = remove · Right-click = select</span>`;
+  if (panel.stage === 'hit') {
+    const ab = panel.context?.weaponAbilities;
+    const bits = ['<span>1s always fail</span>', '<span>6s always critical</span>'];
+    if (ab?.sustainedHits) bits.push(`<span>Sustained Hits ${esc(ab.sustainedHits)}</span>`);
+    if (ab?.lethalHits) bits.push('<span>Lethal Hits (crit → auto-wound)</span>');
+    bits.push('<span>Click = remove · Right-click = select</span>');
+    return bits.join('');
+  }
+  if (panel.stage === 'wound') {
+    const ab = panel.context?.weaponAbilities;
+    const bits = ['<span>1s always fail</span>', '<span>6s always critical</span>'];
+    if (ab?.devastatingWounds) bits.push('<span>Devastating Wounds (crit → skip save)</span>');
+    bits.push('<span>Click = remove · Right-click = select</span>');
+    return bits.join('');
   }
   return `<span>Click = remove</span><span>Right-click = select for reroll</span><span>Add die anytime</span>`;
 }
@@ -118,6 +130,14 @@ export function renderDiceRollerPanel(state) {
     ? selectedWeapon.displayName ||
       `${selectedWeapon.name}${selectedWeapon.count > 1 ? ` ×${selectedWeapon.count}` : ''}`
     : '';
+  const abilityLabels =
+    ctx.weaponAbilities?.labels ||
+    (selectedWeapon?.keywords
+      ? String(selectedWeapon.keywords)
+          .split(/[,;]/)
+          .map((s) => s.trim())
+          .filter((s) => /sustained|lethal|devastating/i.test(s))
+      : []);
   const canPickWeapon = panel.mode === 'attack' && (panel.stage === 'weapon' || panel.stage === 'hit');
   const weaponPicker = canPickWeapon
     ? `<div class="dice-weapon-block">
@@ -127,6 +147,11 @@ export function renderDiceRollerPanel(state) {
                 <span class="dice-weapon-selected-label">Selected</span>
                 <strong>${esc(selectedLabel)}</strong>
                 <span class="dice-weapon-selected-stats">A ${esc(selectedWeapon.a)} · ${panel.context?.kind === 'melee' ? 'WS' : 'BS'} ${esc(selectedWeapon.ws || selectedWeapon.bs || '—')} · S ${esc(selectedWeapon.s)} · AP ${esc(selectedWeapon.ap)} · D ${esc(selectedWeapon.d)} · ${esc(String(selectedWeapon.firers || selectedWeapon.count || 1))} firer${Number(selectedWeapon.firers || selectedWeapon.count || 1) === 1 ? '' : 's'}</span>
+                ${
+                  abilityLabels.length
+                    ? `<span class="dice-weapon-abilities">${abilityLabels.map((l) => `<span class="dice-ability-chip">${esc(l)}</span>`).join('')}</span>`
+                    : ''
+                }
               </div>`
             : `<div class="dice-weapon-selected is-empty">Select a weapon profile below</div>`
         }
@@ -153,6 +178,11 @@ export function renderDiceRollerPanel(state) {
       ? `<div class="dice-weapon-selected dice-weapon-selected-sticky" aria-live="polite">
           <span class="dice-weapon-selected-label">Weapon</span>
           <strong>${esc(selectedLabel)}</strong>
+          ${
+            abilityLabels.length
+              ? `<span class="dice-weapon-abilities">${abilityLabels.map((l) => `<span class="dice-ability-chip">${esc(l)}</span>`).join('')}</span>`
+              : ''
+          }
         </div>`
       : '';
 
@@ -168,7 +198,13 @@ export function renderDiceRollerPanel(state) {
     if (panel.summary?.unsaved != null && ['fnp', 'done'].includes(panel.stage)) {
       summaryBits.push(`Unsaved ${panel.summary.unsaved}`);
     }
-    if (panel.stage === 'done') summaryBits.push(`Damage applied ${panel.summary?.damageFelt ?? 0}`);
+    if (panel.stage === 'done') {
+      summaryBits.push(`Damage ${panel.summary?.damageFelt ?? 0}`);
+      const allocs = panel.applyResult?.allocations || [];
+      for (const a of allocs) {
+        if (a.woundsApplied > 0) summaryBits.push(`${a.woundsApplied}W → ${a.name}`);
+      }
+    }
   }
   if (panel.mode === 'battleshock') {
     summaryBits.push(`2D6 = ${panel.summary?.total ?? '—'} vs ${panel.summary?.need}+`);
@@ -281,6 +317,14 @@ export function renderDiceRollerPanel(state) {
           ${
             panel.mode === 'charge'
               ? `<button type="button" class="ui-btn ui-btn-primary" data-action="dice-apply-charge">Set charge move ${esc(live.chargeInches ?? panel.summary?.chargeInches ?? 0)}"</button>`
+              : ''
+          }
+          ${
+            panel.mode === 'attack' &&
+            panel.stage === 'hit' &&
+            (ctx.weaponAbilities?.sustainedHits || 0) > 0 &&
+            !ctx.sustainedResolved
+              ? `<button type="button" class="ui-btn ui-btn-ghost" data-action="dice-resolve-sustained" title="Add Sustained Hits dice for each critical hit">Add Sustained Hits ${esc(ctx.weaponAbilities.sustainedHits)}</button>`
               : ''
           }
           ${
@@ -405,20 +449,33 @@ export function bindDiceRollerEvents(root, state, dispatch) {
   root.querySelector('[data-action="dice-apply-wounds"]')?.addEventListener('click', () => {
     const panel = state.dicePanel;
     const r = panel?.applyResult;
-    if (!r?.targetPlayer || !r?.targetUnitId || !r.woundsApplied) return;
-    dispatch({
-      type: 'ADJUST_UNIT_WOUNDS',
-      player: r.targetPlayer,
-      unitId: r.targetUnitId,
-      delta: r.woundsApplied,
-    });
+    if (!r?.targetPlayer || !r.woundsApplied) return;
+    const allocations =
+      Array.isArray(r.allocations) && r.allocations.length
+        ? r.allocations.filter((a) => a.unitId && a.woundsApplied > 0)
+        : r.targetUnitId
+          ? [{ unitId: r.targetUnitId, woundsApplied: r.woundsApplied, name: panel.context?.targetName }]
+          : [];
+    if (!allocations.length) return;
+    for (const a of allocations) {
+      dispatch({
+        type: 'ADJUST_UNIT_WOUNDS',
+        player: r.targetPlayer,
+        unitId: a.unitId,
+        delta: a.woundsApplied,
+      });
+    }
+    const detail = allocations.map((a) => `${a.woundsApplied}W → ${a.name || a.unitId}`).join('; ');
     dispatch({
       type: 'SHOW_TOAST',
-      message: `Applied ${r.woundsApplied} wound${r.woundsApplied === 1 ? '' : 's'} to ${panel.context?.targetName || 'target'}.`,
+      message: `Applied ${r.woundsApplied}W (${detail}).`,
       tone: 'warn',
     });
     dispatch({ type: 'DICE_CLOSE' });
   });
+  root.querySelector('[data-action="dice-resolve-sustained"]')?.addEventListener('click', () =>
+    dispatch({ type: 'DICE_RESOLVE_SUSTAINED' }),
+  );
   root.querySelector('[data-action="dice-apply-ld"]')?.addEventListener('click', () => {
     const panel = state.dicePanel;
     if (!panel || panel.mode !== 'battleshock') return;
