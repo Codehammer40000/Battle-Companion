@@ -10,8 +10,6 @@ import {
   createDicePool,
   createDie,
   gatherAttackDiceCount,
-  keepFailedDice,
-  keepSuccessfulDice,
   parseSkillValue,
   parseStatNumber,
   removeDieById,
@@ -475,17 +473,18 @@ export function dicePanelReducer(panel, action) {
       if (panel.stage === 'hit') {
         const need = panel.context.needHit;
         const mod = Number(panel.modifier) || 0;
-        const { success, critical, annotated } = countPoolResults(panel.pool, need, mod, 'test');
-        const kept = keepSuccessfulDice(annotated, need, mod, 'test');
+        const { success, critical } = countPoolResults(panel.pool, need, mod, 'test');
+        // Fresh roll for each hit — do not carry hit faces into wound
+        const pool = createDicePool(success);
         return withAnnotated({
           ...panel,
           stage: 'wound',
           modifier: 0,
-          pool: kept,
+          pool,
           summary: { ...panel.summary, hits: success, critHits: critical },
           log: [
             ...(panel.log || []),
-            `${success} hit${success === 1 ? '' : 's'} (${critical} crit). Wound on ${panel.context.needWound}+.`,
+            `${success} hit${success === 1 ? '' : 's'} (${critical} crit). Re-rolled ${success} dice to wound on ${panel.context.needWound}+.`,
           ],
         });
       }
@@ -493,18 +492,19 @@ export function dicePanelReducer(panel, action) {
       if (panel.stage === 'wound') {
         const need = panel.context.needWound;
         const mod = Number(panel.modifier) || 0;
-        const { success, critical, annotated } = countPoolResults(panel.pool, need, mod, 'test');
-        const kept = keepSuccessfulDice(annotated, need, mod, 'test');
+        const { success, critical } = countPoolResults(panel.pool, need, mod, 'test');
         const save = panel.context.saveProfile;
+        // Fresh roll for each wound — defender save dice
+        const pool = createDicePool(success);
         return withAnnotated({
           ...panel,
           stage: 'save',
           modifier: 0,
-          pool: kept,
+          pool,
           summary: { ...panel.summary, wounds: success, critWounds: critical },
           log: [
             ...(panel.log || []),
-            `${success} wound${success === 1 ? '' : 's'} (${critical} crit). Defender saves — ${save.label}.`,
+            `${success} wound${success === 1 ? '' : 's'} (${critical} crit). Re-rolled ${success} save dice — ${save.label}.`,
           ],
         });
       }
@@ -512,9 +512,8 @@ export function dicePanelReducer(panel, action) {
       if (panel.stage === 'save') {
         const need = panel.context.saveProfile?.need ?? panel.context.save;
         const mod = stageModifier(panel);
-        const { success, fail, annotated } = countPoolResults(panel.pool, need, mod, 'save');
+        const { success, fail } = countPoolResults(panel.pool, need, mod, 'save');
         const unsaved = fail;
-        const failedPool = keepFailedDice(annotated, need, mod, 'save');
 
         if (!unsaved) {
           return withAnnotated({
@@ -528,6 +527,7 @@ export function dicePanelReducer(panel, action) {
         }
 
         if (panel.context.fnp) {
+          // New D rolls + new FNP dice per damage point
           const { dice, perAttack, rawDamage } = buildFnpPoolFromUnsaved(unsaved, panel.context.damage);
           return withAnnotated({
             ...panel,
@@ -543,7 +543,7 @@ export function dicePanelReducer(panel, action) {
             },
             log: [
               ...(panel.log || []),
-              `${unsaved} unsaved wound${unsaved === 1 ? '' : 's'} → ${rawDamage} damage dice. FNP ${panel.context.fnp}+ per damage point.`,
+              `${unsaved} unsaved wound${unsaved === 1 ? '' : 's'} → re-rolled ${rawDamage} FNP dice (${panel.context.fnp}+ per damage point).`,
             ],
           });
         }
