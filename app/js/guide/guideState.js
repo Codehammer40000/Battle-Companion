@@ -907,8 +907,18 @@ export function guideReducer(state, action) {
         const remaining = getRemainingModels(u, getUnitWoundsTaken(state, active.player, u.id));
         if (remaining <= 0 || isUnitDead(state, active.player, u.id)) continue;
         list.forEach((w, i) => {
-          const equipped = Math.max(1, Number(w.count) || 1);
-          const firers = Math.min(equipped, remaining);
+          let equipped = Math.max(1, Number(w.count) || 1);
+          // Stale armies / missing count: recover from modelComposition via sourceModel
+          if (equipped <= 1 && w.sourceModel && Array.isArray(u.modelComposition)) {
+            const row = u.modelComposition.find(
+              (c) =>
+                c.name === w.sourceModel ||
+                c.name?.includes(w.sourceModel) ||
+                w.sourceModel.includes(c.name),
+            );
+            if (row && Number(row.count) > equipped) equipped = Number(row.count);
+          }
+          const firers = Math.min(equipped, Math.max(1, remaining));
           weapons.push({
             ...w,
             count: equipped,
@@ -916,7 +926,7 @@ export function guideReducer(state, action) {
             unitId: u.id,
             unitName: u.name,
             weaponIndex: i,
-            displayName: `${w.name}${equipped > 1 ? ` ×${equipped}` : ''} (${u.name})`,
+            displayName: `${w.name} ×${equipped} (${u.name})`,
           });
         });
       }

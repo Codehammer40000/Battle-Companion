@@ -216,12 +216,19 @@ function pickPrimaryStats(profiles, unitName) {
 
 /**
  * Collect weapon profiles with equipped model counts from New Recruit / BSData.
- * Count comes from the selection that owns the profile (upgrade.number), else parent model.number.
+ * Prefer selection.number; for upgrades under a multi-model entry, never under-count
+ * below the parent model.number (some exports leave upgrade.number at 1).
  */
-function collectWeapons(sel, typeName, out = [], sourceModel = '') {
+function collectWeapons(sel, typeName, out = [], sourceModel = '', parentModelCount = null) {
   const modelName =
     sel.type === 'model' ? sel.name || sourceModel : sourceModel;
+  const modelCountForChildren =
+    sel.type === 'model' ? Math.max(1, Number(sel.number) || 1) : parentModelCount;
   const ownCount = Math.max(1, Number(sel.number) || 1);
+  const equippedCount =
+    sel.type === 'upgrade' && parentModelCount && parentModelCount > ownCount
+      ? parentModelCount
+      : ownCount;
 
   for (const profile of sel.profiles || []) {
     if (profile.typeName !== typeName) continue;
@@ -236,14 +243,41 @@ function collectWeapons(sel, typeName, out = [], sourceModel = '') {
       ap: chars.AP || '',
       d: chars.D || '',
       keywords: isEmptyStat(chars.Keywords) ? '' : chars.Keywords,
-      count: ownCount,
+      count: equippedCount,
       sourceModel: modelName || sel.name || '',
     });
   }
   for (const child of sel.selections || []) {
-    collectWeapons(child, typeName, out, modelName);
+    collectWeapons(child, typeName, out, modelName, modelCountForChildren);
   }
   return out;
+}
+
+/** Repair missing/stale weapon counts using modelComposition source rows. */
+export function backfillWeaponCounts(unit) {
+  if (!unit) return unit;
+  const comp = Array.isArray(unit.modelComposition) ? unit.modelComposition : [];
+  const fixList = (weapons) =>
+    (weapons || []).map((w) => {
+      const current = Math.max(0, Number(w.count) || 0);
+      if (current > 1) return { ...w, count: current };
+      let next = current > 0 ? current : 1;
+      if (w.sourceModel && comp.length) {
+        const row = comp.find(
+          (c) =>
+            c.name === w.sourceModel ||
+            c.name?.includes(w.sourceModel) ||
+            w.sourceModel.includes(c.name),
+        );
+        if (row && Number(row.count) > next) next = Number(row.count);
+      }
+      return { ...w, count: Math.max(1, next) };
+    });
+  return {
+    ...unit,
+    rangedWeapons: fixList(unit.rangedWeapons),
+    meleeWeapons: fixList(unit.meleeWeapons),
+  };
 }
 
 function collectAllKeywords(sel, out = new Set()) {
@@ -812,17 +846,21 @@ export function normalizeArmyUnits(army) {
       const stripped = stripArmyRulesFromUnit(withComp, armyRuleKeys);
       const initialModelCount = getUnitInitialModelCount(stripped);
       const baseInfo = getUnitBaseInfo(stripped);
-      return {
+      const withCounts = backfillWeaponCounts({
         ...stripped,
-        woundsPerModel: getUnitWoundsPerModel(stripped),
+        modelComposition,
+      });
+      return {
+        ...withCounts,
+        woundsPerModel: getUnitWoundsPerModel(withCounts),
         initialModelCount,
         modelCount: initialModelCount,
         modelComposition,
-        baseLabel: baseInfo.label || stripped.baseLabel || '',
-        baseMm: baseInfo.mm || stripped.baseMm || 0,
-        baseKind: baseInfo.kind || stripped.baseKind || '',
-        totalWounds: getUnitWoundCapacityFromUnit({ ...stripped, initialModelCount }),
-        keywordRules: stripped.keywordRules || indexKeywordRules(stripped.rules),
+        baseLabel: baseInfo.label || withCounts.baseLabel || '',
+        baseMm: baseInfo.mm || withCounts.baseMm || 0,
+        baseKind: baseInfo.kind || withCounts.baseKind || '',
+        totalWounds: getUnitWoundCapacityFromUnit({ ...withCounts, initialModelCount }),
+        keywordRules: withCounts.keywordRules || indexKeywordRules(withCounts.rules),
       };
     }),
   };

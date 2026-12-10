@@ -118,7 +118,14 @@ export function openAttackDicePanel(context, { deferRoll = true } = {}) {
 }
 
 function startHitStage(context) {
-  const firers = Math.max(1, Number(context.modelCount) || Number(context.weapon?.firers) || Number(context.weapon?.count) || 1);
+  // Prefer equipped/firer count on the weapon profile — never fall back to "1" while count is 5
+  const firers = Math.max(
+    1,
+    Number(context.weapon?.firers) ||
+      Number(context.weapon?.count) ||
+      Number(context.modelCount) ||
+      1,
+  );
   const attackCount = gatherAttackDiceCount(context.attacksStat, firers);
   const ctx = { ...context, modelCount: firers, attackCount };
   const save = ctx.saveProfile;
