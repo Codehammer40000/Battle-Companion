@@ -235,6 +235,75 @@ export function renderDiceRollerPanel(state) {
     panel.mode !== 'advance' &&
     panel.mode !== 'charge';
 
+  const ab = ctx.weaponAbilities || {};
+  const optionBtns = [];
+  if (panel.mode === 'attack' && (ab.rapidFire > 0 || ab.melta > 0)) {
+    optionBtns.push({
+      key: 'halfRange',
+      label: ctx.halfRange ? 'Half range ON' : 'Half range',
+      active: !!ctx.halfRange,
+      title: ab.rapidFire
+        ? `Rapid Fire ${ab.rapidFire}${ab.melta ? ` · Melta ${ab.melta}` : ''} — set before rolling attacks`
+        : `Melta ${ab.melta} — set before rolling attacks`,
+    });
+  }
+  if (panel.mode === 'attack' && ab.heavy) {
+    optionBtns.push({
+      key: 'heavyBonus',
+      label: ctx.heavyBonus ? 'Heavy +1 ON' : 'Heavy +1',
+      active: !!ctx.heavyBonus,
+      title: 'Heavy: +1 to hit if eligible (stationary / unengaged)',
+    });
+  }
+  if (panel.mode === 'attack' && !ab.ignoresCover) {
+    optionBtns.push({
+      key: 'coverBonus',
+      label: ctx.coverBonus ? 'Cover ON' : 'Cover',
+      active: !!ctx.coverBonus,
+      title: 'Benefit of Cover: +1 to armour save',
+    });
+  }
+  if (panel.mode === 'attack' && ab.ignoresCover) {
+    optionBtns.push({
+      key: 'coverBonus',
+      label: 'Ignores Cover',
+      active: true,
+      title: 'Ignores Cover — target cannot benefit from cover',
+      locked: true,
+    });
+  }
+  if (panel.mode === 'attack' && ab.precision) {
+    optionBtns.push({
+      key: 'precisionTarget',
+      label: ctx.precisionTarget ? 'Precision ON' : 'Precision',
+      active: !!ctx.precisionTarget,
+      title: 'Allocate to CHARACTER / leader models first',
+    });
+  }
+  if (panel.mode === 'attack' && ab.lance && panel.context?.kind === 'melee') {
+    optionBtns.push({
+      key: 'lanceBonus',
+      label: ctx.lanceBonus ? 'Lance +1 ON' : 'Lance +1',
+      active: !!ctx.lanceBonus,
+      title: 'Lance: +1 to wound if charged this turn',
+    });
+  }
+  const optionsHtml =
+    optionBtns.length && ['weapon', 'gather', 'hit', 'wound', 'save'].includes(panel.stage)
+      ? `<div class="dice-mod-row dice-keyword-options" role="group" aria-label="Weapon keyword options">
+          <span class="dice-mod-label">Rules</span>
+          ${optionBtns
+            .map(
+              (b) =>
+                `<button type="button" class="ui-btn ui-btn-tiny ${b.active ? 'is-active' : ''}" data-action="dice-attack-option" data-key="${esc(b.key)}" ${b.locked ? 'disabled' : ''} title="${esc(b.title)}">${esc(b.label)}</button>`,
+            )
+            .join('')}
+          ${ab.blast ? `<span class="dice-option-note">Blast ${esc(ab.blast)} vs ${esc(ctx.targetModelCount || 0)} models</span>` : ''}
+          ${ab.torrent ? `<span class="dice-option-note">Torrent: auto-hit</span>` : ''}
+          ${ctx.antiNeed ? `<span class="dice-option-note">Anti ${esc(ctx.antiNeed)}+</span>` : ''}
+        </div>`
+      : '';
+
   return `
     <div class="dice-float" data-dice-float="1" style="left:${Number(pos.x) || 24}px;top:${Number(pos.y) || 120}px" role="dialog" aria-labelledby="dice-panel-title">
       <div class="dice-panel-header" data-dice-drag="1">
@@ -257,6 +326,7 @@ export function renderDiceRollerPanel(state) {
       <div class="dice-panel-body">
         <div class="dice-rules-strip">${rulesStrip(panel)}</div>
         ${weaponPicker}
+        ${optionsHtml}
         ${
           showMods
             ? `<div class="dice-mod-row" role="group" aria-label="Modifier">
@@ -325,6 +395,18 @@ export function renderDiceRollerPanel(state) {
             (ctx.weaponAbilities?.sustainedHits || 0) > 0 &&
             !ctx.sustainedResolved
               ? `<button type="button" class="ui-btn ui-btn-ghost" data-action="dice-resolve-sustained" title="Add Sustained Hits dice for each critical hit">Add Sustained Hits ${esc(ctx.weaponAbilities.sustainedHits)}</button>`
+              : ''
+          }
+          ${
+            panel.mode === 'attack' &&
+            panel.stage === 'wound' &&
+            ctx.weaponAbilities?.twinLinked
+              ? `<button type="button" class="ui-btn ui-btn-ghost" data-action="dice-reroll-failed" title="Twin-linked: reroll failed wound rolls">Twin-linked reroll fails</button>`
+              : ''
+          }
+          ${
+            panel.mode === 'attack' && panel.stage === 'done' && ctx.weaponAbilities?.hazardous
+              ? `<button type="button" class="ui-btn ui-btn-ghost" data-action="dice-hazard-roll" title="Hazardous: roll after resolving attacks">Hazard roll</button>`
               : ''
           }
           ${
@@ -517,4 +599,15 @@ export function bindDiceRollerEvents(root, state, dispatch) {
     });
     dispatch({ type: 'DICE_CLOSE' });
   });
+  root.querySelectorAll('[data-action="dice-attack-option"]').forEach((btn) => {
+    btn.addEventListener('click', () =>
+      dispatch({ type: 'DICE_SET_ATTACK_OPTION', key: btn.dataset.key }),
+    );
+  });
+  root.querySelector('[data-action="dice-reroll-failed"]')?.addEventListener('click', () =>
+    dispatch({ type: 'DICE_REROLL_FAILED' }),
+  );
+  root.querySelector('[data-action="dice-hazard-roll"]')?.addEventListener('click', () =>
+    dispatch({ type: 'DICE_OPEN_GENERIC', count: 1, need: 1, label: 'Hazardous' }),
+  );
 }

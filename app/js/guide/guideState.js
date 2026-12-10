@@ -6,6 +6,7 @@ import {
   getUnitWoundCapacityFromUnit,
   getUnitWoundsPerModel,
   getRemainingModelsFromUnit,
+  getUnitDisplayKeywords,
   findKeywordRule,
   buildKeywordRuleIndex,
 } from './rosterParser.js';
@@ -1008,19 +1009,31 @@ export function guideReducer(state, action) {
       const targetAttachments = state.leaderAttachments?.[target.player] || {};
       const targetGroup = getUnitGroupInfo(targetArmy, targetAttachments, target.unitId);
       // Bodyguard first, then leaders — damage spills to leaders only after bodyguard models are gone
+      const bodyguardId = targetGroup.groupId;
       const damageTargets = [];
+      let targetModelCount = 0;
+      const keywordSet = new Set();
       for (const id of targetGroup.unitIds) {
         const u = findUnitInArmy(targetArmy, id);
         if (!u) continue;
+        for (const k of getUnitDisplayKeywords(u)) keywordSet.add(k);
         const capacity = getUnitWoundCapacity(u);
         const taken = getUnitWoundsTaken(state, target.player, id);
+        const remainingModels = getRemainingModels(u, taken);
+        if (remainingModels > 0) targetModelCount += remainingModels;
         if (isUnitDead(state, target.player, id) || capacity - taken <= 0) continue;
+        const isLeader = id !== bodyguardId;
         damageTargets.push({
           unitId: id,
           name: u.name,
           woundsPerModel: getUnitWoundsPerModel(u),
           woundCapacity: capacity,
           woundsTaken: taken,
+          isLeader,
+          isCharacter:
+            isLeader ||
+            !!u.isLeader ||
+            (u.keywords || []).some((k) => /^character$/i.test(k)),
         });
       }
       if (!damageTargets.length) {
@@ -1030,7 +1043,14 @@ export function guideReducer(state, action) {
           woundsPerModel: getUnitWoundsPerModel(targetUnit),
           woundCapacity: getUnitWoundCapacity(targetUnit),
           woundsTaken: getUnitWoundsTaken(state, target.player, targetUnit.id),
+          isLeader: false,
+          isCharacter: false,
         });
+        targetModelCount = Math.max(
+          1,
+          getRemainingModels(targetUnit, getUnitWoundsTaken(state, target.player, targetUnit.id)),
+        );
+        for (const k of getUnitDisplayKeywords(targetUnit)) keywordSet.add(k);
       }
 
       const context = buildAttackContext({
@@ -1045,6 +1065,8 @@ export function guideReducer(state, action) {
         kind,
         deferWeaponPick: !weapon,
         damageTargets,
+        targetKeywords: [...keywordSet],
+        targetModelCount,
       });
       return { ...state, dicePanel: refineDicePanel(openAttackDicePanel(context, { deferRoll: !weapon })) };
     }
@@ -1167,6 +1189,8 @@ export function guideReducer(state, action) {
     case 'DICE_PICK_WEAPON':
     case 'DICE_START_HITS':
     case 'DICE_RESOLVE_SUSTAINED':
+    case 'DICE_SET_ATTACK_OPTION':
+    case 'DICE_REROLL_FAILED':
     case 'DICE_ADVANCE_STAGE':
     case 'DICE_REROLL_LD':
       return { ...state, dicePanel: dicePanelReducer(state.dicePanel, action) };

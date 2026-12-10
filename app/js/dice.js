@@ -45,7 +45,7 @@ export function parseStatNumber(raw, fallback = null) {
 
 /**
  * Parse weapon keyword string for attack-sequence abilities.
- * e.g. "Lethal Hits, Sustained Hits 2, Devastating Wounds"
+ * Covers ranged (and shared) universal weapon rules from core keywords.
  */
 export function parseWeaponAbilities(keywords) {
   const text = String(keywords || '');
@@ -55,17 +55,159 @@ export function parseWeaponAbilities(keywords) {
     : /sustained\s*hits/i.test(text)
       ? 1
       : 0;
+
+  const rapidMatch = text.match(/rapid\s*fire\s*(\d+)/i);
+  const rapidFire = rapidMatch ? Math.max(0, Number(rapidMatch[1]) || 0) : 0;
+
+  const meltaMatch = text.match(/melta\s*(\d+)/i);
+  const melta = meltaMatch ? Math.max(0, Number(meltaMatch[1]) || 0) : /(?:^|[,;])\s*melta\s*(?:$|[,;])/i.test(text) ? 1 : 0;
+
+  // Blast or Blast X (default +1 per 5 models)
+  const blastMatch = text.match(/blast\s*(\d+)/i);
+  const hasBlast = /blast/i.test(text);
+  const blast = blastMatch ? Math.max(1, Number(blastMatch[1]) || 1) : hasBlast ? 1 : 0;
+
+  const cleaveMatch = text.match(/cleave\s*(\d+)/i);
+  const cleave = cleaveMatch ? Math.max(0, Number(cleaveMatch[1]) || 0) : 0;
+
+  // Anti-KEYWORD Y+  (may appear multiple times)
+  const anti = [];
+  const antiRe = /anti[-\s]?([a-z0-9][a-z0-9\s]*?)\s*(\d+)\+/gi;
+  let am;
+  while ((am = antiRe.exec(text))) {
+    anti.push({ keyword: am[1].trim().replace(/\s+/g, ' '), need: Number(am[2]) });
+  }
+
+  const torrent = /torrent/i.test(text);
+  const twinLinked = /twin[-\s]?linked/i.test(text);
+  const lethalHits = /lethal\s*hits/i.test(text);
+  const devastatingWounds = /devastating\s*wounds/i.test(text);
+  const heavy = /(?:^|[,;])\s*heavy\s*(?:$|[,;])/i.test(text) || /\bheavy\b/i.test(text);
+  const assault = /\bassault\b/i.test(text);
+  const pistol = /\bpistol\b/i.test(text) || /close[-\s]?quarters/i.test(text);
+  const ignoresCover = /ignores?\s*cover/i.test(text);
+  const indirectFire = /indirect\s*fire/i.test(text);
+  const precision = /\bprecision\b/i.test(text);
+  const hazardous = /\bhazardous\b/i.test(text);
+  const psychic = /\bpsychic\b/i.test(text);
+  const oneShot = /one[-\s]?shot/i.test(text);
+  const lance = /\blance\b/i.test(text);
+  const extraAttacks = /extra\s*attacks/i.test(text);
+
+  const labels = [
+    sustainedHits > 0 ? `Sustained Hits ${sustainedHits}` : null,
+    lethalHits ? 'Lethal Hits' : null,
+    devastatingWounds ? 'Devastating Wounds' : null,
+    torrent ? 'Torrent' : null,
+    twinLinked ? 'Twin-linked' : null,
+    blast > 0 ? (blast === 1 && !blastMatch ? 'Blast' : `Blast ${blast}`) : null,
+    rapidFire > 0 ? `Rapid Fire ${rapidFire}` : null,
+    melta > 0 ? `Melta ${melta}` : null,
+    heavy ? 'Heavy' : null,
+    assault ? 'Assault' : null,
+    pistol ? (/close[-\s]?quarters/i.test(text) ? 'Close-quarters' : 'Pistol') : null,
+    ignoresCover ? 'Ignores Cover' : null,
+    indirectFire ? 'Indirect Fire' : null,
+    precision ? 'Precision' : null,
+    hazardous ? 'Hazardous' : null,
+    psychic ? 'Psychic' : null,
+    oneShot ? 'One Shot' : null,
+    lance ? 'Lance' : null,
+    cleave > 0 ? `Cleave ${cleave}` : null,
+    extraAttacks ? 'Extra Attacks' : null,
+    ...anti.map((a) => `Anti-${a.keyword} ${a.need}+`),
+  ].filter(Boolean);
+
   return {
-    lethalHits: /lethal\s*hits/i.test(text),
-    devastatingWounds: /devastating\s*wounds/i.test(text),
+    lethalHits,
+    devastatingWounds,
     sustainedHits,
+    torrent,
+    twinLinked,
+    blast,
+    rapidFire,
+    melta,
+    cleave,
+    anti,
+    heavy,
+    assault,
+    pistol,
+    ignoresCover,
+    indirectFire,
+    precision,
+    hazardous,
+    psychic,
+    oneShot,
+    lance,
+    extraAttacks,
     raw: text.trim(),
-    labels: [
-      sustainedHits > 0 ? `Sustained Hits ${sustainedHits}` : null,
-      /lethal\s*hits/i.test(text) ? 'Lethal Hits' : null,
-      /devastating\s*wounds/i.test(text) ? 'Devastating Wounds' : null,
-    ].filter(Boolean),
+    labels,
   };
+}
+
+/**
+ * Extra attack dice from Blast / Rapid Fire / Cleave once the base pool is known.
+ * Blast/Cleave: +X per full 5 models in target (once for the gathered pool).
+ * Rapid Fire: +X per firer when halfRange.
+ */
+export function extraAttacksFromAbilities(abilities, { firers = 1, targetModels = 0, halfRange = false, singleTarget = true } = {}) {
+  const ab = abilities || {};
+  const models = Math.max(0, Math.floor(Number(targetModels) || 0));
+  const groupsOfFive = Math.floor(models / 5);
+  let extra = 0;
+  const notes = [];
+  if (ab.blast > 0 && groupsOfFive > 0) {
+    const add = groupsOfFive * ab.blast;
+    extra += add;
+    notes.push(`Blast ${ab.blast}: +${add} (${groupsOfFive}×5 models)`);
+  }
+  if (ab.cleave > 0 && singleTarget && groupsOfFive > 0) {
+    const add = groupsOfFive * ab.cleave;
+    extra += add;
+    notes.push(`Cleave ${ab.cleave}: +${add}`);
+  }
+  if (ab.rapidFire > 0 && halfRange) {
+    const n = Math.max(1, Math.floor(Number(firers) || 1));
+    const add = ab.rapidFire * n;
+    extra += add;
+    notes.push(`Rapid Fire ${ab.rapidFire}: +${add} (half range ×${n} firers)`);
+  }
+  return { extra, notes };
+}
+
+/** Resolve Melta: append +X to damage characteristic when half range. */
+export function resolveDamageStat(damageStat, abilities, halfRange = false) {
+  const base = String(damageStat || '1').trim();
+  const melta = Number(abilities?.melta) || 0;
+  if (!halfRange || melta <= 0) return base;
+  const cleaned = base.replace(/\s+/g, '');
+  if (/[+-]\d+$/.test(cleaned)) {
+    return cleaned.replace(/([+-]\d+)$/, (_, m) => {
+      const n = Number(m) + melta;
+      return n >= 0 ? `+${n}` : `${n}`;
+    });
+  }
+  return `${cleaned}+${melta}`;
+}
+
+/**
+ * Matching Anti-X need for a target's keywords, or null.
+ * Lowest (best) matching Anti need wins if several match.
+ */
+export function resolveAntiNeed(abilities, targetKeywords = []) {
+  const anti = abilities?.anti || [];
+  if (!anti.length) return null;
+  const keys = (targetKeywords || []).map((k) => String(k).toLowerCase());
+  let best = null;
+  for (const a of anti) {
+    const needle = String(a.keyword || '').toLowerCase();
+    if (!needle) continue;
+    const hit = keys.some(
+      (k) => k === needle || k.includes(needle) || needle.includes(k) || k.replace(/\s+/g, '') === needle.replace(/\s+/g, ''),
+    );
+    if (hit && (best == null || a.need < best)) best = a.need;
+  }
+  return best;
 }
 
 /**
@@ -117,13 +259,22 @@ export function rollAttackCharacteristic(aStat) {
 /**
  * Evaluate one D6 for hit/wound style tests.
  * Unmodified 1 always fails; unmodified 6 always critical success.
+ * Optional antiNeed: unmodified Y+ is a critical wound (Anti-X Y+).
  */
-export function evaluateTestDie(face, need, modifier = 0) {
+export function evaluateTestDie(face, need, modifier = 0, antiNeed = null) {
   const unmodified = Number(face);
   const mod = Number(modifier) || 0;
   const target = Math.max(2, Number(need) || 4);
   if (unmodified === 1) {
     return { success: false, critical: false, modified: unmodified + mod, reason: 'unmodified-1' };
+  }
+  if (antiNeed != null && unmodified >= Number(antiNeed)) {
+    return {
+      success: true,
+      critical: true,
+      modified: unmodified + mod,
+      reason: `anti-${antiNeed}+`,
+    };
   }
   if (unmodified === 6) {
     return { success: true, critical: true, modified: unmodified + mod, reason: 'unmodified-6' };
@@ -217,14 +368,15 @@ export function createDicePool(count, faces = 6) {
   return dice;
 }
 
-export function annotatePool(dice, need, modifier = 0, mode = 'test') {
-  const evalFn = mode === 'save' || mode === 'fnp' ? evaluateSaveDie : evaluateTestDie;
+export function annotatePool(dice, need, modifier = 0, mode = 'test', antiNeed = null) {
   return (dice || []).map((d) => {
     if (d.removed) {
       return { ...d, success: false, critical: false, modified: d.value, reason: 'removed' };
     }
-    const ev = evalFn(d.value, need, modifier);
-    return { ...d, ...ev };
+    if (mode === 'save' || mode === 'fnp') {
+      return { ...d, ...evaluateSaveDie(d.value, need, modifier) };
+    }
+    return { ...d, ...evaluateTestDie(d.value, need, modifier, antiNeed) };
   });
 }
 
@@ -270,8 +422,8 @@ export function keepFailedDice(dice, need, modifier = 0, mode = 'test') {
     .map((d) => createDie(d.value));
 }
 
-export function countPoolResults(dice, need, modifier = 0, mode = 'test') {
-  const annotated = annotatePool(dice, need, modifier, mode);
+export function countPoolResults(dice, need, modifier = 0, mode = 'test', antiNeed = null) {
+  const annotated = annotatePool(dice, need, modifier, mode, antiNeed);
   let success = 0;
   let critical = 0;
   let fail = 0;

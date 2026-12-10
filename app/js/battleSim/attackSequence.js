@@ -4,11 +4,11 @@
  */
 
 import {
-  addDieToPool,
   annotatePool,
   countPoolResults,
   createDicePool,
   createDie,
+  extraAttacksFromAbilities,
   gatherAttackDiceCount,
   parseAttackStatExpr,
   parseSkillValue,
@@ -17,6 +17,8 @@ import {
   removeDieById,
   removeSelectedDice,
   requiredWoundRoll,
+  resolveAntiNeed,
+  resolveDamageStat,
   resolveSaveProfile,
   rerollSelectedDice,
   rollDamageCharacteristic,
@@ -52,6 +54,9 @@ export function buildAttackContext({
   kind = 'ranged',
   deferWeaponPick = false,
   damageTargets = null,
+  targetKeywords = null,
+  targetModelCount = null,
+  halfRange = false,
 }) {
   const attacksStat = weapon?.a || '1';
   const strength = parseStatNumber(weapon?.s, 4);
@@ -66,6 +71,19 @@ export function buildAttackContext({
     Number(weapon?.firers) || Number(modelCount) || Number(weapon?.count) || 1,
   );
   const weaponAbilities = parseWeaponAbilities(weapon?.keywords);
+  const keywords = Array.isArray(targetKeywords)
+    ? targetKeywords
+    : targetUnit?.keywords || [];
+  const modelsInTarget = Math.max(
+    0,
+    Number(targetModelCount) ||
+      damageTargets?.reduce((s, t) => {
+        const rem = Math.max(0, (t.woundCapacity || 0) - (t.woundsTaken || 0));
+        const wpm = Math.max(1, t.woundsPerModel || 1);
+        return s + Math.ceil(rem / wpm);
+      }, 0) ||
+      0,
+  );
   const targets =
     Array.isArray(damageTargets) && damageTargets.length
       ? damageTargets
@@ -79,6 +97,7 @@ export function buildAttackContext({
             woundsTaken: 0,
           },
         ];
+  const antiNeed = resolveAntiNeed(weaponAbilities, keywords);
   return {
     mode: 'attack',
     kind,
@@ -88,6 +107,8 @@ export function buildAttackContext({
     targetPlayer,
     targetUnitId: targetUnit?.id || null,
     targetName: targetUnit?.name || 'Target',
+    targetKeywords: keywords,
+    targetModelCount: modelsInTarget,
     weaponIndex,
     weaponName: weapon?.displayName || weapon?.name || 'Weapon',
     weapon,
@@ -100,6 +121,7 @@ export function buildAttackContext({
     toughness,
     needHit: skillForWeapon(weapon, kind),
     needWound,
+    antiNeed,
     ap: parseStatNumber(weapon?.ap, 0) || 0,
     damage: weapon?.d || '1',
     rawSv,
@@ -114,6 +136,12 @@ export function buildAttackContext({
     pendingLethalWounds: 0,
     pendingDevastating: 0,
     sustainedExtraHits: 0,
+    // Player toggles for situational keywords
+    halfRange: !!halfRange,
+    heavyBonus: !!weaponAbilities.heavy,
+    coverBonus: false,
+    precisionTarget: false,
+    lanceBonus: false,
   };
 }
 
@@ -217,13 +245,49 @@ function resolveFirers(context) {
   );
 }
 
-/** Fixed A → hit stage. Random A (D6+3, etc.) → gather stage first. */
-function beginWeaponAttacks(context) {
+function applySituationalContext(context) {
   const firers = resolveFirers(context);
-  const attackExpr = parseAttackStatExpr(context.attacksStat || context.weapon?.a || '1');
-  const ctx = { ...context, modelCount: firers, attackExpr };
-  if (attackExpr.kind === 'random') return startGatherStage(ctx);
-  return startHitStage(ctx);
+  const abilities = context.weaponAbilities || parseWeaponAbilities(context.weapon?.keywords);
+  const damage = resolveDamageStat(context.weapon?.d || context.damage || '1', abilities, !!context.halfRange);
+  const antiNeed = resolveAntiNeed(abilities, context.targetKeywords || []);
+  let damageTargets = context.damageTargets || [];
+  if (context.precisionTarget && abilities.precision && damageTargets.length > 1) {
+    // Characters / leaders first when Precision is on
+    const leaders = damageTargets.filter((t) => t.isLeader || t.isCharacter);
+    const rest = damageTargets.filter((t) => !t.isLeader && !t.isCharacter);
+    if (leaders.length) damageTargets = [...leaders, ...rest];
+  } else if (!context.precisionTarget && damageTargets.length > 1) {
+    // Restore bodyguard-first order (group order from open)
+    damageTargets = [...damageTargets].sort((a, b) => (a.isLeader || a.isCharacter ? 1 : 0) - (b.isLeader || b.isCharacter ? 1 : 0));
+  }
+  return {
+    ...context,
+    modelCount: firers,
+    weaponAbilities: abilities,
+    damage,
+    antiNeed,
+    damageTargets,
+  };
+}
+
+function computeExtraAttackNotes(context, baseCount) {
+  const abilities = context.weaponAbilities || parseWeaponAbilities(context.weapon?.keywords);
+  const { extra, notes } = extraAttacksFromAbilities(abilities, {
+    firers: resolveFirers(context),
+    targetModels: context.targetModelCount || 0,
+    halfRange: !!context.halfRange,
+    singleTarget: true,
+  });
+  return { total: Math.max(0, baseCount + extra), extra, notes };
+}
+
+/** Fixed A → hit (or auto-wound for Torrent). Random A → gather first. */
+function beginWeaponAttacks(context) {
+  const ctx = applySituationalContext(context);
+  const attackExpr = parseAttackStatExpr(ctx.attacksStat || ctx.weapon?.a || '1');
+  const next = { ...ctx, attackExpr };
+  if (attackExpr.kind === 'random') return startGatherStage(next);
+  return startHitStage(next);
 }
 
 function startGatherStage(context) {
@@ -267,18 +331,64 @@ function startGatherStage(context) {
 }
 
 function startHitStage(context, attackCountOverride = null) {
-  const firers = resolveFirers(context);
-  const attackCount =
+  const ctx0 = applySituationalContext(context);
+  const firers = resolveFirers(ctx0);
+  const base =
     attackCountOverride != null
       ? Math.max(0, Number(attackCountOverride) || 0)
-      : gatherAttackDiceCount(context.attacksStat, firers);
-  const ctx = { ...context, modelCount: firers, attackCount };
+      : gatherAttackDiceCount(ctx0.attacksStat, firers);
+  const { total: attackCount, notes: extraNotes } = computeExtraAttackNotes(ctx0, base);
+  const abilities = ctx0.weaponAbilities;
+  const hitMod = abilities.heavy && ctx0.heavyBonus ? 1 : 0;
+  const ctx = { ...ctx0, modelCount: firers, attackCount };
   const save = ctx.saveProfile;
+  const abilityLine = abilities.labels?.length ? `Keywords: ${abilities.labels.join(', ')}.` : '';
+  const log = [
+    ...(context._gatherLog || []),
+    `Gathered ${attackCount} attack dice (${firers} firer${firers === 1 ? '' : 's'} · A ${ctx.attacksStat}${extraNotes.length ? ` · ${extraNotes.join(' · ')}` : ''}).`,
+  ];
+  if (abilityLine) log.push(abilityLine);
+  if (ctx.halfRange && (abilities.rapidFire || abilities.melta)) {
+    log.push(`Half range ON${abilities.melta ? ` · Melta → D ${ctx.damage}` : ''}.`);
+  }
+  if (ctx.antiNeed) log.push(`Anti active: unmodified ${ctx.antiNeed}+ wounds are critical.`);
+
+  // Torrent: auto-hit — skip straight to wound rolls
+  if (abilities.torrent) {
+    log.push(`Torrent: ${attackCount} attack${attackCount === 1 ? '' : 's'} auto-hit. Rolling to wound on ${ctx.needWound}+.`);
+    return refineDicePanel({
+      open: true,
+      mode: 'attack',
+      stage: 'wound',
+      modifier: abilities.lance && ctx.lanceBonus ? 1 : 0,
+      context: { ...ctx, pendingLethalWounds: 0, sustainedExtraHits: 0 },
+      pool: createDicePool(attackCount),
+      pos: context.pos || { x: 24, y: 120 },
+      summary: {
+        gathered: attackCount,
+        hits: attackCount,
+        critHits: 0,
+        wounds: 0,
+        critWounds: 0,
+        saved: 0,
+        unsaved: 0,
+        damageRaw: 0,
+        damageFelt: 0,
+      },
+      pendingDamage: 0,
+      allocationLog: [],
+      log: [
+        ...log,
+        `Wound on ${ctx.needWound}+ (S${ctx.strength} vs T${ctx.toughness}). Saves: ${save.label}${ctx.fnp ? ` · FNP ${ctx.fnp}+` : ''} · D ${ctx.damage}.`,
+      ],
+    });
+  }
+
   return refineDicePanel({
     open: true,
     mode: 'attack',
     stage: 'hit',
-    modifier: 0,
+    modifier: hitMod,
     context: ctx,
     pool: createDicePool(attackCount),
     pos: context.pos || { x: 24, y: 120 },
@@ -296,9 +406,8 @@ function startHitStage(context, attackCountOverride = null) {
     pendingDamage: 0,
     allocationLog: [],
     log: [
-      ...(context._gatherLog || []),
-      `Gathered ${attackCount} attack dice (${firers} model${firers === 1 ? '' : 's'} with ${ctx.weapon?.name || ctx.weaponName} · A ${ctx.attacksStat}).`,
-      `Hit on ${ctx.needHit}+ · Wound on ${ctx.needWound}+ (S${ctx.strength} vs T${ctx.toughness}).`,
+      ...log,
+      `Hit on ${ctx.needHit}+${hitMod ? ` with Heavy +${hitMod}` : ''} · Wound on ${ctx.needWound}+ (S${ctx.strength} vs T${ctx.toughness}).`,
       `Saves: ${save.label}${ctx.fnp ? ` · FNP ${ctx.fnp}+` : ''} · D ${ctx.damage}.`,
     ],
   });
@@ -398,7 +507,9 @@ function stageModifier(panel) {
   if (panel.stage === 'save') {
     // AP baked as profile modifier for armor; user can still nudge via panel.modifier overlay
     const base = panel.context?.saveProfile?.modifier || 0;
-    return base + (Number(panel.modifier) || 0);
+    const cover =
+      panel.context?.coverBonus && !panel.context?.weaponAbilities?.ignoresCover ? 1 : 0;
+    return base + cover + (Number(panel.modifier) || 0);
   }
   if (panel.stage === 'fnp') return Number(panel.modifier) || 0;
   return Number(panel.modifier) || 0;
@@ -467,11 +578,27 @@ function withAnnotated(panel) {
   const need = stageNeed(panel);
   const mod = stageModifier(panel);
   const mode = evalModeForStage(panel.stage);
-  const { annotated, success, critical, fail, active } = countPoolResults(panel.pool, need, mod, mode);
+  const antiNeed = panel.stage === 'wound' ? panel.context?.antiNeed : null;
+  const { annotated, success, critical, fail, active } = countPoolResults(
+    panel.pool,
+    need,
+    mod,
+    mode,
+    antiNeed,
+  );
   return {
     ...panel,
     pool: annotated,
-    live: { need, success, critical, fail, active, modifier: mod },
+    live: {
+      need,
+      success,
+      critical,
+      fail,
+      active,
+      modifier: mod,
+      antiNeed,
+      coverBonus: !!panel.context?.coverBonus && !panel.context?.weaponAbilities?.ignoresCover,
+    },
   };
 }
 
@@ -714,6 +841,68 @@ export function dicePanelReducer(panel, action) {
       return beginWeaponAttacks({ ...panel.context, deferWeaponPick: false, pos: panel.pos });
     }
 
+    case 'DICE_SET_ATTACK_OPTION': {
+      if (panel.mode !== 'attack') return panel;
+      const key = action.key;
+      const allowed = ['halfRange', 'heavyBonus', 'coverBonus', 'precisionTarget', 'lanceBonus'];
+      if (!allowed.includes(key)) return panel;
+      const value = action.value != null ? !!action.value : !panel.context?.[key];
+      let ctx = { ...panel.context, [key]: value };
+      ctx = applySituationalContext(ctx);
+      // Rebuilding attack pool only while still gathering / about to hit with fixed A
+      if (panel.stage === 'weapon') {
+        return withAnnotated({
+          ...panel,
+          context: ctx,
+          log: [...(panel.log || []), `Option ${key} → ${value ? 'ON' : 'OFF'}.`],
+        });
+      }
+      if (panel.stage === 'hit' || panel.stage === 'wound' || panel.stage === 'gather') {
+        // Update modifiers in place; hit/wound dice stay. Heavy/cover/lance change modifier.
+        let modifier = Number(panel.modifier) || 0;
+        if (key === 'heavyBonus' && panel.stage === 'hit') {
+          modifier = value ? Math.max(modifier, 1) : modifier === 1 ? 0 : modifier;
+        }
+        if (key === 'lanceBonus' && panel.stage === 'wound') {
+          modifier = value ? Math.max(modifier, 1) : modifier === 1 ? 0 : modifier;
+        }
+        return withAnnotated({
+          ...panel,
+          context: ctx,
+          modifier,
+          log: [...(panel.log || []), `Option ${key} → ${value ? 'ON' : 'OFF'}.`],
+        });
+      }
+      return withAnnotated({
+        ...panel,
+        context: ctx,
+        log: [...(panel.log || []), `Option ${key} → ${value ? 'ON' : 'OFF'}.`],
+      });
+    }
+
+    case 'DICE_REROLL_FAILED': {
+      if (panel.mode !== 'attack') return panel;
+      if (panel.stage !== 'wound' && panel.stage !== 'hit') return panel;
+      const need = panel.stage === 'hit' ? panel.context.needHit : panel.context.needWound;
+      const mod = stageModifier(panel);
+      const antiNeed = panel.stage === 'wound' ? panel.context?.antiNeed : null;
+      const annotated = annotatePool(panel.pool, need, mod, 'test', antiNeed);
+      const pool = annotated.map((d) => {
+        if (d.removed || d.success) return d;
+        return { ...d, value: rollD6(), selected: false };
+      });
+      return withAnnotated({
+        ...panel,
+        pool,
+        log: [
+          ...(panel.log || []),
+          panel.context?.weaponAbilities?.twinLinked && panel.stage === 'wound'
+            ? 'Twin-linked: rerolled failed wound rolls.'
+            : 'Rerolled failed dice.',
+        ],
+      });
+    }
+
     case 'DICE_RESOLVE_SUSTAINED': {
       if (panel.mode !== 'attack' || panel.stage !== 'hit') return panel;
       if (panel.context?.sustainedResolved) return panel;
@@ -759,16 +948,16 @@ export function dicePanelReducer(panel, action) {
       if (panel.stage === 'gather') {
         const expr = panel.context?.attackExpr || parseAttackStatExpr(panel.context?.attacksStat || '1');
         const firers = resolveFirers(panel.context || {});
-        const attacks = totalFromGatherPool(panel.pool, expr, firers);
+        const baseAttacks = totalFromGatherPool(panel.pool, expr, firers);
+        const ctx = applySituationalContext({ ...panel.context, modelCount: firers, pos: panel.pos });
+        const { total: attacks, notes } = computeExtraAttackNotes(ctx, baseAttacks);
         return startHitStage(
           {
-            ...panel.context,
-            modelCount: firers,
+            ...ctx,
             attackCount: attacks,
-            pos: panel.pos,
             _gatherLog: [
               ...(panel.log || []),
-              `A ${expr.label} = ${attacks} attack${attacks === 1 ? '' : 's'}. Re-rolling ${attacks} hit dice.`,
+              `A ${expr.label} = ${baseAttacks}${notes.length ? ` · ${notes.join(' · ')}` : ''} → ${attacks} attack${attacks === 1 ? '' : 's'}.`,
             ],
           },
           attacks,
@@ -832,7 +1021,8 @@ export function dicePanelReducer(panel, action) {
         const need = panel.context.needWound;
         const mod = Number(panel.modifier) || 0;
         const abilities = panel.context.weaponAbilities || parseWeaponAbilities(panel.context.weapon?.keywords);
-        const { success, critical } = countPoolResults(panel.pool, need, mod, 'test');
+        const antiNeed = panel.context.antiNeed;
+        const { success, critical } = countPoolResults(panel.pool, need, mod, 'test', antiNeed);
         const lethalAuto = Number(panel.context.pendingLethalWounds) || 0;
         // Lethal auto-wounds are not critical wounds (cannot trigger Devastating)
         const devastatingCount = abilities.devastatingWounds ? critical : 0;

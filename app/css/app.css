@@ -3369,6 +3369,16 @@ tr.weapon-row-selected td {
   background: rgba(212, 168, 83, 0.12);
 }
 
+.dice-keyword-options {
+  flex-wrap: wrap;
+}
+
+.dice-option-note {
+  font-size: 0.68rem;
+  color: var(--text-dim);
+  padding: 0.15rem 0.35rem;
+}
+
 .dice-weapon-picker {
   display: flex;
   flex-wrap: wrap;
