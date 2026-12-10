@@ -39,6 +39,7 @@ import {
   buildAttackContext,
   dicePanelReducer,
   openAttackDicePanel,
+  openAdvanceDicePanel,
   openBattleShockDicePanel,
   openGenericDicePanel,
   refineDicePanel,
@@ -921,7 +922,8 @@ export function guideReducer(state, action) {
         targetPlayer: target.player,
         targetUnit,
         weapon,
-        weaponIndex,
+        weaponIndex: Number.isInteger(weaponIndex) ? weaponIndex : 0,
+        weapons,
         modelCount,
         kind: isFight ? 'melee' : 'ranged',
       });
@@ -943,19 +945,28 @@ export function guideReducer(state, action) {
           openGenericDicePanel({
             count: action.count || 1,
             need: action.need || 4,
-            label: action.label || 'Roll',
+            label: action.label || 'Ad hoc roll',
           }),
         ),
       };
     }
 
+    case 'DICE_OPEN_ADVANCE': {
+      return { ...state, dicePanel: refineDicePanel(openAdvanceDicePanel()) };
+    }
+
     case 'DICE_CLOSE':
     case 'DICE_SET_MODIFIER':
+    case 'DICE_SET_POS':
     case 'DICE_TOGGLE_DIE':
+    case 'DICE_REMOVE_DIE':
+    case 'DICE_ADD_DIE':
     case 'DICE_SELECT_ALL':
     case 'DICE_REROLL_SELECTED':
     case 'DICE_REMOVE_SELECTED':
     case 'DICE_REROLL_ALL':
+    case 'DICE_PICK_WEAPON':
+    case 'DICE_START_HITS':
     case 'DICE_ADVANCE_STAGE':
     case 'DICE_REROLL_LD':
       return { ...state, dicePanel: dicePanelReducer(state.dicePanel, action) };

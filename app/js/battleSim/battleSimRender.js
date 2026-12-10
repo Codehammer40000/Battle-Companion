@@ -393,7 +393,8 @@ function renderSimChrome(state) {
         <span class="pro-context-label">Now</span>
         <span class="pro-context-hint">${esc(hint)}</span>
         ${renderRollAttacksBtn(state)}
-        <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="dice-open-generic" title="Open free dice tray">Dice</button>
+        <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="dice-open-generic" title="Ad hoc dice tray">Dice</button>
+        <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="dice-open-advance" title="Advance: +D6 to Move">Advance</button>
         <span class="pro-hotkeys" title="Keyboard">[ ] phase · 1/2 armies · S save · T table · R roll</span>
       </div>
     </header>`;
@@ -1314,7 +1315,10 @@ function bindBattleSimEvents(root, state, dispatch) {
     dispatch({ type: 'DICE_OPEN_ATTACK' }),
   );
   root.querySelector('[data-action="dice-open-generic"]')?.addEventListener('click', () =>
-    dispatch({ type: 'DICE_OPEN_GENERIC', count: 1, need: 4, label: 'Free roll' }),
+    dispatch({ type: 'DICE_OPEN_GENERIC', count: 1, need: 4, label: 'Ad hoc roll' }),
+  );
+  root.querySelector('[data-action="dice-open-advance"]')?.addEventListener('click', () =>
+    dispatch({ type: 'DICE_OPEN_ADVANCE' }),
   );
   root.querySelectorAll('[data-action="dice-open-ld"]').forEach((btn) => {
     btn.addEventListener('click', () =>

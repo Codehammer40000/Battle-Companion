@@ -1,5 +1,5 @@
 /**
- * Visual 40k dice roller panel — select, reroll, remove, modifiers, hit→wound flow.
+ * Floating 40k dice tray — click removes, right-click selects for reroll, add dice, drag to move.
  */
 
 function esc(s) {
@@ -16,16 +16,18 @@ function dieClass(d) {
   if (!d.removed && d.critical) parts.push('is-crit');
   else if (!d.removed && d.success) parts.push('is-success');
   else if (!d.removed && d.success === false) parts.push('is-fail');
-  if (d.value === 1) parts.push('is-one');
-  if (d.value === 6) parts.push('is-six');
   return parts.join(' ');
 }
 
 function stageTitle(panel) {
   if (panel.mode === 'battleshock') return 'Battle-shock test';
-  if (panel.mode === 'generic') return panel.context?.label || 'Dice roll';
+  if (panel.mode === 'advance') return 'Advance roll';
+  if (panel.mode === 'generic') return panel.context?.label || 'Ad hoc dice';
+  if (panel.stage === 'weapon') return 'Select weapon';
   if (panel.stage === 'hit') return 'Roll to hit';
   if (panel.stage === 'wound') return 'Roll to wound';
+  if (panel.stage === 'save') return 'Armor / invuln save';
+  if (panel.stage === 'fnp') return 'Feel No Pain';
   if (panel.stage === 'done') return 'Attack resolved';
   return 'Dice';
 }
@@ -34,7 +36,38 @@ function stageNeed(panel) {
   if (panel.mode === 'battleshock') return panel.context?.need;
   if (panel.stage === 'hit') return panel.context?.needHit;
   if (panel.stage === 'wound') return panel.context?.needWound;
+  if (panel.stage === 'save') return panel.context?.saveProfile?.need;
+  if (panel.stage === 'fnp') return panel.context?.fnp;
+  if (panel.mode === 'advance') return null;
   return panel.context?.need;
+}
+
+function rulesStrip(panel) {
+  if (panel.stage === 'save') {
+    return `<span>1s always fail</span><span>AP modifies armor</span><span>Invuln ignores AP</span><span>Click = remove · Right-click = select</span>`;
+  }
+  if (panel.stage === 'fnp') {
+    return `<span>Per damage point</span><span>Success ignores that point</span><span>Click = remove · Right-click = select</span>`;
+  }
+  if (panel.mode === 'advance') {
+    return `<span>1D6 added to Move</span><span>Click = remove · Right-click = select · Add die if needed</span>`;
+  }
+  if (panel.stage === 'hit' || panel.stage === 'wound') {
+    return `<span>1s always fail</span><span>6s always critical</span><span>Click = remove · Right-click = select</span>`;
+  }
+  return `<span>Click = remove</span><span>Right-click = select for reroll</span><span>Add die anytime</span>`;
+}
+
+function successLabel(panel) {
+  if (panel.stage === 'save') return 'Saved';
+  if (panel.stage === 'fnp') return 'Ignored';
+  return 'Success';
+}
+
+function failLabel(panel) {
+  if (panel.stage === 'save') return 'Unsaved';
+  if (panel.stage === 'fnp') return 'Felt';
+  return 'Fail';
 }
 
 export function renderDiceRollerPanel(state) {
@@ -43,120 +76,232 @@ export function renderDiceRollerPanel(state) {
   const live = panel.live || {};
   const need = stageNeed(panel);
   const mod = Number(panel.modifier) || 0;
+  const saveMod = panel.stage === 'save' ? (panel.context?.saveProfile?.modifier || 0) + mod : mod;
   const ctx = panel.context || {};
+  const pos = panel.pos || { x: 24, y: 120 };
 
   const diceHtml = (panel.pool || [])
+    .filter((d) => !d.removed)
     .map(
       (d) => `
-      <button type="button" class="${dieClass(d)}" data-action="dice-toggle" data-die-id="${esc(d.id)}" ${d.removed ? 'disabled' : ''} title="${d.removed ? 'Removed' : `Select die (${d.value})`}">
+      <button type="button" class="${dieClass(d)}" data-action="dice-die" data-die-id="${esc(d.id)}" title="Click remove · Right-click select (${d.value})">
         <span class="dice-value">${esc(d.value)}</span>
-        ${d.critical && !d.removed ? '<span class="dice-tag">CRIT</span>' : ''}
-        ${!d.critical && d.success && !d.removed ? '<span class="dice-tag">OK</span>' : ''}
-        ${d.success === false && !d.removed ? '<span class="dice-tag">FAIL</span>' : ''}
+        ${d.critical ? '<span class="dice-tag">CRIT</span>' : ''}
+        ${!d.critical && d.success ? `<span class="dice-tag">${panel.stage === 'save' ? 'SV' : panel.stage === 'fnp' ? 'FNP' : 'OK'}</span>` : ''}
+        ${d.success === false ? `<span class="dice-tag">${panel.stage === 'save' ? 'GOES' : panel.stage === 'fnp' ? 'HURT' : 'FAIL'}</span>` : ''}
       </button>`,
     )
     .join('');
 
+  const weapons = ctx.weapons || [];
+  const weaponPicker =
+    panel.mode === 'attack' && (panel.stage === 'weapon' || panel.stage === 'hit')
+      ? `<div class="dice-weapon-picker">
+          <span class="dice-mod-label">Weapon</span>
+          ${weapons
+            .map(
+              (w, i) =>
+                `<button type="button" class="ui-btn ui-btn-tiny ${Number(ctx.weaponIndex) === i ? 'is-active' : ''}" data-action="dice-pick-weapon" data-weapon-index="${i}" title="A ${esc(w.a)} · S ${esc(w.s)} · AP ${esc(w.ap)} · D ${esc(w.d)}">${esc(w.name)}</button>`,
+            )
+            .join('') || '<span class="dice-empty">No weapons</span>'}
+        </div>`
+      : '';
+
   const summaryBits = [];
   if (panel.mode === 'attack') {
-    summaryBits.push(`Gathered ${panel.summary?.gathered ?? 0}`);
-    if (panel.stage !== 'hit') summaryBits.push(`Hits ${panel.summary?.hits ?? 0} (${panel.summary?.critHits ?? 0} crit)`);
-    if (panel.stage === 'done') summaryBits.push(`Wounds ${panel.summary?.wounds ?? 0} (${panel.summary?.critWounds ?? 0} crit)`);
+    if (panel.summary?.gathered) summaryBits.push(`Atk ${panel.summary.gathered}`);
+    if (panel.summary?.hits != null && panel.stage !== 'hit' && panel.stage !== 'weapon') {
+      summaryBits.push(`Hits ${panel.summary.hits}`);
+    }
+    if (panel.summary?.wounds != null && !['hit', 'wound', 'weapon'].includes(panel.stage)) {
+      summaryBits.push(`Wounds ${panel.summary.wounds}`);
+    }
+    if (panel.summary?.unsaved != null && ['fnp', 'done'].includes(panel.stage)) {
+      summaryBits.push(`Unsaved ${panel.summary.unsaved}`);
+    }
+    if (panel.stage === 'done') summaryBits.push(`Damage applied ${panel.summary?.damageFelt ?? 0}`);
   }
   if (panel.mode === 'battleshock') {
     summaryBits.push(`2D6 = ${panel.summary?.total ?? '—'} vs ${panel.summary?.need}+`);
     summaryBits.push(panel.summary?.success ? 'PASSED' : 'FAILED');
   }
+  if (panel.mode === 'advance') {
+    summaryBits.push(`Advance +${live.advanceInches ?? panel.pool?.find((d) => !d.removed)?.value ?? 0}"`);
+  }
 
-  const advanceLabel =
-    panel.mode === 'attack' && panel.stage === 'hit'
-      ? 'Keep hits → Wound'
-      : panel.mode === 'attack' && panel.stage === 'wound'
-        ? 'Confirm wounds'
-        : '';
+  let advanceLabel = '';
+  if (panel.mode === 'attack') {
+    if (panel.stage === 'weapon') advanceLabel = 'Roll to hit';
+    else if (panel.stage === 'hit') advanceLabel = 'Keep hits → Wound';
+    else if (panel.stage === 'wound') advanceLabel = 'Keep wounds → Save';
+    else if (panel.stage === 'save') advanceLabel = ctx.fnp ? 'Failed saves → FNP' : 'Failed saves → Damage';
+    else if (panel.stage === 'fnp') advanceLabel = 'Apply damage';
+  }
+
+  const showMods = panel.stage !== 'weapon' && panel.mode !== 'advance';
 
   return `
-    <div class="dice-panel-backdrop" data-action="dice-close">
-      <div class="dice-panel" role="dialog" aria-modal="true" aria-labelledby="dice-panel-title">
-        <div class="dice-panel-header">
-          <div>
-            <h2 id="dice-panel-title">${esc(stageTitle(panel))}</h2>
-            <p class="dice-panel-meta">
-              ${panel.mode === 'attack' ? `${esc(ctx.attackerName)} → ${esc(ctx.targetName)} · ${esc(ctx.weaponName)}` : esc(ctx.unitName || ctx.label || '')}
-              ${need != null ? ` · Need <strong>${esc(need)}+</strong>` : ''}
-              ${mod ? ` · Mod <strong>${mod > 0 ? '+' : ''}${esc(mod)}</strong>` : ''}
-            </p>
-          </div>
-          <button type="button" class="unit-modal-close" data-action="dice-close" aria-label="Close">×</button>
+    <div class="dice-float" data-dice-float="1" style="left:${Number(pos.x) || 24}px;top:${Number(pos.y) || 120}px" role="dialog" aria-labelledby="dice-panel-title">
+      <div class="dice-panel-header" data-dice-drag="1">
+        <div>
+          <h2 id="dice-panel-title">${esc(stageTitle(panel))}</h2>
+          <p class="dice-panel-meta">
+            ${
+              panel.mode === 'attack'
+                ? `${esc(ctx.attackerName)} → ${esc(ctx.targetName)}${ctx.weaponName ? ` · ${esc(ctx.weaponName)}` : ''}`
+                : esc(ctx.unitName || ctx.label || '')
+            }
+            ${need != null ? ` · Need <strong>${esc(need)}+</strong>` : ''}
+            ${panel.stage === 'save' && saveMod ? ` · Mod <strong>${saveMod > 0 ? '+' : ''}${esc(saveMod)}</strong>` : ''}
+            ${panel.stage !== 'save' && mod ? ` · Mod <strong>${mod > 0 ? '+' : ''}${esc(mod)}</strong>` : ''}
+            ${panel.stage === 'save' && ctx.saveProfile ? ` · ${esc(ctx.saveProfile.label)}` : ''}
+          </p>
         </div>
-        <div class="dice-panel-body">
-          <div class="dice-rules-strip">
-            <span>1s always fail</span>
-            <span>6s always critical</span>
-            <span>Click dice to select · reroll or remove</span>
-          </div>
-          <div class="dice-mod-row" role="group" aria-label="Modifier">
-            <span class="dice-mod-label">Modifier</span>
+        <button type="button" class="unit-modal-close" data-action="dice-close" aria-label="Close">×</button>
+      </div>
+      <div class="dice-panel-body">
+        <div class="dice-rules-strip">${rulesStrip(panel)}</div>
+        ${weaponPicker}
+        ${
+          showMods
+            ? `<div class="dice-mod-row" role="group" aria-label="Modifier">
+            <span class="dice-mod-label">${panel.stage === 'save' ? 'Extra mod' : 'Modifier'}</span>
             ${[-2, -1, 0, 1, 2]
               .map(
                 (n) =>
                   `<button type="button" class="ui-btn ui-btn-tiny ${mod === n ? 'is-active' : ''}" data-action="dice-set-mod" data-mod="${n}">${n > 0 ? '+' : ''}${n}</button>`,
               )
               .join('')}
-          </div>
-          <div class="dice-tray" data-dice-tray="1">${diceHtml || '<p class="dice-empty">No dice left in the pool.</p>'}</div>
-          <div class="dice-live-stats">
+          </div>`
+            : ''
+        }
+        ${
+          panel.stage !== 'weapon'
+            ? `<div class="dice-tray" data-dice-tray="1">${diceHtml || '<p class="dice-empty">No dice — add some.</p>'}</div>`
+            : ''
+        }
+        ${
+          panel.stage !== 'weapon'
+            ? `<div class="dice-live-stats">
             ${
               panel.mode === 'battleshock'
                 ? `<span class="${panel.summary?.success ? 'tone-good' : 'tone-bad'}">${panel.summary?.success ? 'Test passed' : 'Test failed'}</span>`
-                : `<span>Active ${live.active ?? 0}</span>
-                   <span class="tone-good">Success ${live.success ?? 0}</span>
-                   <span class="tone-crit">Crit ${live.critical ?? 0}</span>
-                   <span class="tone-bad">Fail ${live.fail ?? 0}</span>`
+                : panel.mode === 'advance'
+                  ? `<span class="tone-good">Move +${live.advanceInches ?? 0}"</span>`
+                  : `<span>Active ${live.active ?? 0}</span>
+                     <span class="tone-good">${successLabel(panel)} ${live.success ?? 0}</span>
+                     ${panel.stage === 'hit' || panel.stage === 'wound' ? `<span class="tone-crit">Crit ${live.critical ?? 0}</span>` : ''}
+                     <span class="tone-bad">${failLabel(panel)} ${live.fail ?? 0}</span>`
             }
-          </div>
-          ${summaryBits.length ? `<div class="dice-summary">${summaryBits.map((b) => `<span>${esc(b)}</span>`).join('')}</div>` : ''}
-          <div class="dice-actions">
-            <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="dice-select-all">Select all</button>
-            <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="dice-clear-select">Clear select</button>
-            <button type="button" class="ui-btn ui-btn-ghost" data-action="dice-reroll-selected">Reroll selected</button>
-            <button type="button" class="ui-btn ui-btn-ghost" data-action="dice-remove-selected">Remove selected</button>
-            <button type="button" class="ui-btn ui-btn-ghost" data-action="dice-reroll-all">Reroll all</button>
-            ${
-              panel.mode === 'battleshock'
-                ? `<button type="button" class="ui-btn ui-btn-primary" data-action="dice-reroll-ld">Reroll 2D6</button>
-                   <button type="button" class="ui-btn ${panel.summary?.success ? 'ui-btn-ghost' : 'ui-btn-danger'}" data-action="dice-apply-ld">${panel.summary?.success ? 'Clear shock (passed)' : 'Mark shocked (failed)'}</button>`
-                : ''
-            }
-            ${advanceLabel ? `<button type="button" class="ui-btn ui-btn-primary" data-action="dice-advance">${esc(advanceLabel)}</button>` : ''}
-            ${panel.stage === 'done' ? `<button type="button" class="ui-btn ui-btn-primary" data-action="dice-close">Done</button>` : ''}
-          </div>
+          </div>`
+            : ''
+        }
+        ${summaryBits.length ? `<div class="dice-summary">${summaryBits.map((b) => `<span>${esc(b)}</span>`).join('')}</div>` : ''}
+        <div class="dice-actions">
+          <button type="button" class="ui-btn ui-btn-ghost" data-action="dice-add-die" title="Add one D6">+ Die</button>
+          <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="dice-add-die" data-count="5">+5</button>
+          <button type="button" class="ui-btn ui-btn-ghost" data-action="dice-reroll-selected">Reroll selected</button>
+          <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="dice-select-all">Select all</button>
+          <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="dice-clear-select">Clear</button>
+          <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="dice-reroll-all">Reroll all</button>
           ${
-            panel.log?.length
-              ? `<details class="dice-log"><summary>Roll log</summary><ul>${panel.log.map((l) => `<li>${esc(l)}</li>`).join('')}</ul></details>`
+            panel.mode === 'battleshock'
+              ? `<button type="button" class="ui-btn ui-btn-primary" data-action="dice-reroll-ld">Reroll 2D6</button>
+                 <button type="button" class="ui-btn ${panel.summary?.success ? 'ui-btn-ghost' : 'ui-btn-danger'}" data-action="dice-apply-ld">${panel.summary?.success ? 'Clear shock' : 'Mark shocked'}</button>`
               : ''
           }
+          ${
+            panel.stage === 'weapon'
+              ? `<button type="button" class="ui-btn ui-btn-primary" data-action="dice-start-hits" ${ctx.weapon ? '' : 'disabled'}>${esc(advanceLabel)}</button>`
+              : ''
+          }
+          ${advanceLabel && panel.stage !== 'weapon' ? `<button type="button" class="ui-btn ui-btn-primary" data-action="dice-advance">${esc(advanceLabel)}</button>` : ''}
+          ${
+            panel.stage === 'done' && panel.applyResult?.woundsApplied > 0
+              ? `<button type="button" class="ui-btn ui-btn-primary" data-action="dice-apply-wounds">Apply ${panel.applyResult.woundsApplied}W to target</button>`
+              : ''
+          }
+          ${panel.stage === 'done' ? `<button type="button" class="ui-btn ui-btn-ghost" data-action="dice-close">Close</button>` : ''}
         </div>
+        ${
+          panel.log?.length
+            ? `<details class="dice-log"><summary>Roll log</summary><ul>${panel.log.map((l) => `<li>${esc(l)}</li>`).join('')}</ul></details>`
+            : ''
+        }
       </div>
     </div>`;
 }
 
 export function bindDiceRollerEvents(root, state, dispatch) {
-  if (!root.querySelector('.dice-panel')) return;
+  const panelEl = root.querySelector('[data-dice-float]');
+  if (!panelEl) return;
 
-  root.querySelectorAll('[data-action="dice-close"]').forEach((el) => {
-    el.addEventListener('click', (e) => {
-      if (el.classList.contains('dice-panel-backdrop') && e.target !== el) return;
-      dispatch({ type: 'DICE_CLOSE' });
+  root.querySelector('[data-action="dice-close"]')?.addEventListener('click', () =>
+    dispatch({ type: 'DICE_CLOSE' }),
+  );
+
+  // Drag from header — does not lock the board
+  const handle = panelEl.querySelector('[data-dice-drag]');
+  if (handle) {
+    let dragging = false;
+    let ox = 0;
+    let oy = 0;
+    handle.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      if (e.target.closest('button')) return;
+      dragging = true;
+      const rect = panelEl.getBoundingClientRect();
+      ox = e.clientX - rect.left;
+      oy = e.clientY - rect.top;
+      handle.setPointerCapture?.(e.pointerId);
+      e.preventDefault();
+    });
+    handle.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const x = Math.max(0, e.clientX - ox);
+      const y = Math.max(0, e.clientY - oy);
+      panelEl.style.left = `${x}px`;
+      panelEl.style.top = `${y}px`;
+    });
+    const endDrag = (e) => {
+      if (!dragging) return;
+      dragging = false;
+      const x = parseFloat(panelEl.style.left) || 0;
+      const y = parseFloat(panelEl.style.top) || 0;
+      dispatch({ type: 'DICE_SET_POS', x, y });
+      try {
+        handle.releasePointerCapture?.(e.pointerId);
+      } catch (_) {
+        /* ignore */
+      }
+    };
+    handle.addEventListener('pointerup', endDrag);
+    handle.addEventListener('pointercancel', endDrag);
+  }
+
+  root.querySelectorAll('[data-action="dice-die"]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      dispatch({ type: 'DICE_REMOVE_DIE', dieId: btn.dataset.dieId });
+    });
+    btn.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      dispatch({ type: 'DICE_TOGGLE_DIE', dieId: btn.dataset.dieId });
     });
   });
-  root.querySelector('.dice-panel')?.addEventListener('click', (e) => e.stopPropagation());
 
-  root.querySelectorAll('[data-action="dice-toggle"]').forEach((btn) => {
-    btn.addEventListener('click', () => dispatch({ type: 'DICE_TOGGLE_DIE', dieId: btn.dataset.dieId }));
-  });
   root.querySelectorAll('[data-action="dice-set-mod"]').forEach((btn) => {
     btn.addEventListener('click', () => dispatch({ type: 'DICE_SET_MODIFIER', modifier: Number(btn.dataset.mod) }));
+  });
+  root.querySelectorAll('[data-action="dice-pick-weapon"]').forEach((btn) => {
+    btn.addEventListener('click', () =>
+      dispatch({ type: 'DICE_PICK_WEAPON', weaponIndex: Number(btn.dataset.weaponIndex) }),
+    );
+  });
+  root.querySelectorAll('[data-action="dice-add-die"]').forEach((btn) => {
+    btn.addEventListener('click', () =>
+      dispatch({ type: 'DICE_ADD_DIE', count: Number(btn.dataset.count) || 1 }),
+    );
   });
   root.querySelector('[data-action="dice-select-all"]')?.addEventListener('click', () =>
     dispatch({ type: 'DICE_SELECT_ALL', selected: true }),
@@ -167,11 +312,11 @@ export function bindDiceRollerEvents(root, state, dispatch) {
   root.querySelector('[data-action="dice-reroll-selected"]')?.addEventListener('click', () =>
     dispatch({ type: 'DICE_REROLL_SELECTED' }),
   );
-  root.querySelector('[data-action="dice-remove-selected"]')?.addEventListener('click', () =>
-    dispatch({ type: 'DICE_REMOVE_SELECTED' }),
-  );
   root.querySelector('[data-action="dice-reroll-all"]')?.addEventListener('click', () =>
     dispatch({ type: 'DICE_REROLL_ALL' }),
+  );
+  root.querySelector('[data-action="dice-start-hits"]')?.addEventListener('click', () =>
+    dispatch({ type: 'DICE_START_HITS' }),
   );
   root.querySelector('[data-action="dice-advance"]')?.addEventListener('click', () =>
     dispatch({ type: 'DICE_ADVANCE_STAGE' }),
@@ -179,20 +324,33 @@ export function bindDiceRollerEvents(root, state, dispatch) {
   root.querySelector('[data-action="dice-reroll-ld"]')?.addEventListener('click', () =>
     dispatch({ type: 'DICE_REROLL_LD' }),
   );
+  root.querySelector('[data-action="dice-apply-wounds"]')?.addEventListener('click', () => {
+    const panel = state.dicePanel;
+    const r = panel?.applyResult;
+    if (!r?.targetPlayer || !r?.targetUnitId || !r.woundsApplied) return;
+    dispatch({
+      type: 'ADJUST_UNIT_WOUNDS',
+      player: r.targetPlayer,
+      unitId: r.targetUnitId,
+      delta: r.woundsApplied,
+    });
+    dispatch({
+      type: 'SHOW_TOAST',
+      message: `Applied ${r.woundsApplied} wound${r.woundsApplied === 1 ? '' : 's'} to ${panel.context?.targetName || 'target'}.`,
+      tone: 'warn',
+    });
+    dispatch({ type: 'DICE_CLOSE' });
+  });
   root.querySelector('[data-action="dice-apply-ld"]')?.addEventListener('click', () => {
     const panel = state.dicePanel;
     if (!panel || panel.mode !== 'battleshock') return;
     const player = panel.context.player;
     const unitId = panel.context.unitId;
     const passed = !!panel.summary?.success;
-    // Failed → ensure shocked; passed → clear shock
     const shocked = new Set(state.battleShocked?.[player] || []);
     const isShocked = shocked.has(unitId);
-    if (passed && isShocked) {
-      dispatch({ type: 'TOGGLE_BATTLE_SHOCK', player, unitId });
-    } else if (!passed && !isShocked) {
-      dispatch({ type: 'TOGGLE_BATTLE_SHOCK', player, unitId });
-    }
+    if (passed && isShocked) dispatch({ type: 'TOGGLE_BATTLE_SHOCK', player, groupId: unitId });
+    else if (!passed && !isShocked) dispatch({ type: 'TOGGLE_BATTLE_SHOCK', player, groupId: unitId });
     dispatch({
       type: 'SHOW_TOAST',
       message: passed ? `${panel.context.unitName} passed battle-shock.` : `${panel.context.unitName} failed battle-shock.`,

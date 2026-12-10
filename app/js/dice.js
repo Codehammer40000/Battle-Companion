@@ -71,9 +71,7 @@ export function rollAttackCharacteristic(aStat) {
 
 /**
  * Evaluate one D6 for hit/wound style tests.
- * @param {number} face unmodified 1–6
- * @param {number} need target number before modifiers (e.g. 4 for 4+)
- * @param {number} modifier applied to the roll (not to unmodified 1/6 checks)
+ * Unmodified 1 always fails; unmodified 6 always critical success.
  */
 export function evaluateTestDie(face, need, modifier = 0) {
   const unmodified = Number(face);
@@ -88,6 +86,60 @@ export function evaluateTestDie(face, need, modifier = 0) {
   const modified = unmodified + mod;
   const success = modified >= target;
   return { success, critical: false, modified, reason: success ? 'pass' : 'fail' };
+}
+
+/**
+ * Armor / invulnerable saves — unmodified 1 always fails.
+ * No auto-success on 6 (AP and modifiers apply to 6s).
+ */
+export function evaluateSaveDie(face, need, modifier = 0) {
+  const unmodified = Number(face);
+  const mod = Number(modifier) || 0;
+  const target = Math.max(2, Number(need) || 4);
+  if (unmodified === 1) {
+    return { success: false, critical: false, modified: unmodified + mod, reason: 'unmodified-1' };
+  }
+  const modified = unmodified + mod;
+  const success = modified >= target;
+  return { success, critical: false, modified, reason: success ? 'saved' : 'failed-save' };
+}
+
+/**
+ * Pick armor (with AP) vs invulnerable (AP ignored).
+ * AP is negative (e.g. -1). Better = lower effective unmodified need.
+ */
+export function resolveSaveProfile(svRaw, apRaw, invRaw) {
+  const sv = parseSkillValue(svRaw) || 4;
+  const ap = parseStatNumber(apRaw, 0) || 0;
+  const inv = invRaw ? parseSkillValue(invRaw) : null;
+  const armorEffectiveNeed = Math.min(6, Math.max(2, sv - ap));
+  if (inv != null && inv > 0 && inv < armorEffectiveNeed) {
+    return {
+      using: 'invuln',
+      need: inv,
+      modifier: 0,
+      sv,
+      ap,
+      inv,
+      armorEffectiveNeed,
+      label: `Invulnerable ${inv}+ (AP ignored)`,
+    };
+  }
+  return {
+    using: 'armor',
+    need: sv,
+    modifier: ap,
+    sv,
+    ap,
+    inv,
+    armorEffectiveNeed,
+    label: `Armor ${sv}+${ap ? ` with AP${ap}` : ''}`,
+  };
+}
+
+/** Roll a Damage characteristic (1, 2, D3, D6, D6+2, …). */
+export function rollDamageCharacteristic(dStat) {
+  return Math.max(1, rollAttackCharacteristic(dStat || '1') || 1);
 }
 
 let dieSeq = 0;
@@ -113,18 +165,19 @@ export function createDicePool(count) {
   return dice;
 }
 
-export function annotatePool(dice, need, modifier = 0) {
+export function annotatePool(dice, need, modifier = 0, mode = 'test') {
+  const evalFn = mode === 'save' || mode === 'fnp' ? evaluateSaveDie : evaluateTestDie;
   return (dice || []).map((d) => {
     if (d.removed) {
       return { ...d, success: false, critical: false, modified: d.value, reason: 'removed' };
     }
-    const ev = evaluateTestDie(d.value, need, modifier);
+    const ev = evalFn(d.value, need, modifier);
     return { ...d, ...ev };
   });
 }
 
 export function toggleDieSelected(dice, dieId) {
-  return (dice || []).map((d) => (d.id === dieId ? { ...d, selected: !d.selected } : d));
+  return (dice || []).map((d) => (d.id === dieId && !d.removed ? { ...d, selected: !d.selected } : d));
 }
 
 export function selectAllDice(dice, selected = true) {
@@ -142,15 +195,30 @@ export function removeSelectedDice(dice) {
   return (dice || []).map((d) => (d.selected ? { ...d, selected: false, removed: true } : d));
 }
 
-export function keepSuccessfulDice(dice, need, modifier = 0) {
-  const annotated = annotatePool(dice, need, modifier);
+export function removeDieById(dice, dieId) {
+  return (dice || []).map((d) => (d.id === dieId ? { ...d, selected: false, removed: true } : d));
+}
+
+export function addDieToPool(dice, value = null) {
+  return [...(dice || []), createDie(value)];
+}
+
+export function keepSuccessfulDice(dice, need, modifier = 0, mode = 'test') {
+  const annotated = annotatePool(dice, need, modifier, mode);
   return annotated
     .filter((d) => !d.removed && d.success)
     .map((d) => createDie(d.value));
 }
 
-export function countPoolResults(dice, need, modifier = 0) {
-  const annotated = annotatePool(dice, need, modifier);
+export function keepFailedDice(dice, need, modifier = 0, mode = 'test') {
+  const annotated = annotatePool(dice, need, modifier, mode);
+  return annotated
+    .filter((d) => !d.removed && !d.success)
+    .map((d) => createDie(d.value));
+}
+
+export function countPoolResults(dice, need, modifier = 0, mode = 'test') {
+  const annotated = annotatePool(dice, need, modifier, mode);
   let success = 0;
   let critical = 0;
   let fail = 0;
