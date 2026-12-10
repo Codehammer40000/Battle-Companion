@@ -242,24 +242,55 @@ export function openBattleShockDicePanel({ player, unit, need }) {
 }
 
 export function openGenericDicePanel({ count = 1, need = 4, label = 'Ad hoc roll', mode = 'generic' } = {}) {
+  const resolvedMode = mode === 'advance' || mode === 'charge' ? mode : 'generic';
   return refineDicePanel({
     open: true,
-    mode: mode === 'advance' ? 'advance' : 'generic',
-    stage: mode === 'advance' ? 'advance' : 'test',
+    mode: resolvedMode,
+    stage: resolvedMode === 'generic' ? 'test' : resolvedMode,
     modifier: 0,
-    context: { need, label, mode },
+    context: { need, label, mode: resolvedMode },
     pool: createDicePool(Math.max(1, count)),
     pos: { x: 24, y: 120 },
     summary: {},
     log:
-      mode === 'advance'
+      resolvedMode === 'advance'
         ? ['Advance: roll 1D6 and add that many inches to the unit’s Move.']
-        : [`${label}: add dice as needed. Click a die to remove · right-click to select for reroll.`],
+        : resolvedMode === 'charge'
+          ? ['Charge: roll 2D6. That total is this unit’s charge move (M) for the Charge phase.']
+          : [`${label}: add dice as needed. Click a die to remove · right-click to select for reroll.`],
   });
 }
 
 export function openAdvanceDicePanel() {
   return openGenericDicePanel({ count: 1, need: 1, label: 'Advance move', mode: 'advance' });
+}
+
+/** 2D6 charge roll for a selected unit — total becomes charge move inches. */
+export function openChargeDicePanel({ player, unitId, unitName, unitKey } = {}) {
+  const a = rollD6();
+  const b = rollD6();
+  const total = a + b;
+  return refineDicePanel({
+    open: true,
+    mode: 'charge',
+    stage: 'charge',
+    modifier: 0,
+    context: {
+      player,
+      unitId,
+      unitName: unitName || 'Unit',
+      unitKey,
+      label: 'Charge roll',
+      need: null,
+    },
+    pool: [createDie(a), createDie(b)],
+    pos: { x: 24, y: 120 },
+    summary: { chargeInches: total },
+    log: [
+      `Charge roll for ${unitName || 'unit'}: 2D6.`,
+      `Rolled ${a}+${b}=${total}" — that is this unit’s charge move this phase.`,
+    ],
+  });
 }
 
 function stageNeed(panel) {
@@ -269,7 +300,7 @@ function stageNeed(panel) {
   if (panel.stage === 'wound') return panel.context?.needWound;
   if (panel.stage === 'save') return panel.context?.saveProfile?.need ?? panel.context?.save;
   if (panel.stage === 'fnp') return panel.context?.fnp || 5;
-  if (panel.mode === 'advance') return 1;
+  if (panel.mode === 'advance' || panel.mode === 'charge') return null;
   return panel.context?.need || 4;
 }
 
@@ -310,19 +341,47 @@ function withAnnotated(panel) {
       },
     };
   }
+  if (panel.mode === 'charge') {
+    const activeDice = (panel.pool || []).filter((d) => !d.removed);
+    const chargeInches = activeDice.reduce((s, d) => s + Number(d.value || 0), 0);
+    return {
+      ...panel,
+      summary: { ...panel.summary, chargeInches },
+      live: {
+        need: null,
+        success: chargeInches,
+        critical: 0,
+        fail: 0,
+        active: activeDice.length,
+        modifier: 0,
+        chargeInches,
+      },
+    };
+  }
+  if (panel.mode === 'advance') {
+    const activeDice = (panel.pool || []).filter((d) => !d.removed);
+    const face = activeDice[0]?.value || 0;
+    return {
+      ...panel,
+      live: {
+        need: null,
+        success: face,
+        critical: 0,
+        fail: 0,
+        active: activeDice.length,
+        modifier: 0,
+        advanceInches: face,
+      },
+    };
+  }
   const need = stageNeed(panel);
   const mod = stageModifier(panel);
   const mode = evalModeForStage(panel.stage);
   const { annotated, success, critical, fail, active } = countPoolResults(panel.pool, need, mod, mode);
-  let advanceExtra = {};
-  if (panel.mode === 'advance') {
-    const face = annotated.find((d) => !d.removed)?.value;
-    advanceExtra = { advanceInches: face || 0 };
-  }
   return {
     ...panel,
     pool: annotated,
-    live: { need, success, critical, fail, active, modifier: mod, ...advanceExtra },
+    live: { need, success, critical, fail, active, modifier: mod },
   };
 }
 
@@ -413,7 +472,8 @@ export function dicePanelReducer(panel, action) {
     action.type !== 'DICE_OPEN_ATTACK' &&
     action.type !== 'DICE_OPEN_LD' &&
     action.type !== 'DICE_OPEN_GENERIC' &&
-    action.type !== 'DICE_OPEN_ADVANCE'
+    action.type !== 'DICE_OPEN_ADVANCE' &&
+    action.type !== 'DICE_OPEN_CHARGE'
   ) {
     return panel;
   }
@@ -492,7 +552,10 @@ export function dicePanelReducer(panel, action) {
       const faces = activeDice[0]?.faces || 6;
       const next = {
         ...panel,
-        pool: createDicePool(active || (panel.mode === 'advance' ? 1 : 0), faces),
+        pool: createDicePool(
+          active || (panel.mode === 'advance' ? 1 : panel.mode === 'charge' ? 2 : 0),
+          faces,
+        ),
         log: [...(panel.log || []), `Rerolled all ${active} active dice.`],
       };
       return withAnnotated(next);

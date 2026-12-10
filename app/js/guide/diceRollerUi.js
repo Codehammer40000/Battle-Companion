@@ -22,6 +22,7 @@ function dieClass(d) {
 function stageTitle(panel) {
   if (panel.mode === 'battleshock') return 'Battle-shock test';
   if (panel.mode === 'advance') return 'Advance roll';
+  if (panel.mode === 'charge') return 'Charge roll (2D6)';
   if (panel.mode === 'generic') return panel.context?.label || 'Ad hoc dice';
   if (panel.stage === 'weapon') return 'Select weapon';
   if (panel.stage === 'gather') {
@@ -43,11 +44,14 @@ function stageNeed(panel) {
   if (panel.stage === 'wound') return panel.context?.needWound;
   if (panel.stage === 'save') return panel.context?.saveProfile?.need;
   if (panel.stage === 'fnp') return panel.context?.fnp;
-  if (panel.mode === 'advance') return null;
+  if (panel.mode === 'advance' || panel.mode === 'charge') return null;
   return panel.context?.need;
 }
 
 function rulesStrip(panel) {
+  if (panel.mode === 'charge') {
+    return `<span>2D6 charge roll</span><span>Total = charge move (M) this phase</span><span>Must end in Engagement Range</span><span>Click = remove · Right-click = select</span>`;
+  }
   if (panel.stage === 'gather') {
     const expr = panel.context?.attackExpr;
     const mod = expr?.mod
@@ -173,6 +177,9 @@ export function renderDiceRollerPanel(state) {
   if (panel.mode === 'advance') {
     summaryBits.push(`Advance +${live.advanceInches ?? panel.pool?.find((d) => !d.removed)?.value ?? 0}"`);
   }
+  if (panel.mode === 'charge') {
+    summaryBits.push(`Charge move ${live.chargeInches ?? panel.summary?.chargeInches ?? 0}"`);
+  }
 
   let advanceLabel = '';
   if (panel.mode === 'attack') {
@@ -187,7 +194,10 @@ export function renderDiceRollerPanel(state) {
   }
 
   const showMods =
-    panel.stage !== 'weapon' && panel.stage !== 'gather' && panel.mode !== 'advance';
+    panel.stage !== 'weapon' &&
+    panel.stage !== 'gather' &&
+    panel.mode !== 'advance' &&
+    panel.mode !== 'charge';
 
   return `
     <div class="dice-float" data-dice-float="1" style="left:${Number(pos.x) || 24}px;top:${Number(pos.y) || 120}px" role="dialog" aria-labelledby="dice-panel-title">
@@ -237,6 +247,10 @@ export function renderDiceRollerPanel(state) {
                 ? `<span class="${panel.summary?.success ? 'tone-good' : 'tone-bad'}">${panel.summary?.success ? 'Test passed' : 'Test failed'}</span>`
                 : panel.mode === 'advance'
                   ? `<span class="tone-good">Move +${live.advanceInches ?? 0}"</span>`
+                  : panel.mode === 'charge'
+                    ? `<span>Dice ${live.active ?? 0}</span>
+                       <span class="tone-good">Charge move ${live.chargeInches ?? 0}"</span>
+                       <span class="tone-crit">= M this phase</span>`
                   : panel.stage === 'gather'
                     ? `<span>Dice ${live.active ?? 0}</span>
                        <span class="tone-crit">A ${esc(live.gatherLabel || ctx.attackExpr?.label || '')}</span>
@@ -262,6 +276,11 @@ export function renderDiceRollerPanel(state) {
             panel.mode === 'battleshock'
               ? `<button type="button" class="ui-btn ui-btn-primary" data-action="dice-reroll-ld">Reroll 2D6</button>
                  <button type="button" class="ui-btn ${panel.summary?.success ? 'ui-btn-ghost' : 'ui-btn-danger'}" data-action="dice-apply-ld">${panel.summary?.success ? 'Clear shock' : 'Mark shocked'}</button>`
+              : ''
+          }
+          ${
+            panel.mode === 'charge'
+              ? `<button type="button" class="ui-btn ui-btn-primary" data-action="dice-apply-charge">Set charge move ${esc(live.chargeInches ?? panel.summary?.chargeInches ?? 0)}"</button>`
               : ''
           }
           ${
@@ -414,6 +433,30 @@ export function bindDiceRollerEvents(root, state, dispatch) {
       type: 'SHOW_TOAST',
       message: passed ? `${panel.context.unitName} passed battle-shock.` : `${panel.context.unitName} failed battle-shock.`,
       tone: passed ? 'good' : 'warn',
+    });
+    dispatch({ type: 'DICE_CLOSE' });
+  });
+  root.querySelector('[data-action="dice-apply-charge"]')?.addEventListener('click', () => {
+    const panel = state.dicePanel;
+    if (!panel || panel.mode !== 'charge') return;
+    const inches = Number(panel.live?.chargeInches ?? panel.summary?.chargeInches) || 0;
+    const player = panel.context?.player;
+    const unitId = panel.context?.unitId;
+    const unitKey = panel.context?.unitKey;
+    if (!player || !unitId) return;
+    dispatch({
+      type: 'APPLY_CHARGE_ROLL',
+      player,
+      unitId,
+      unitKey,
+      inches,
+      targetPlayer: state.combat?.target?.player || null,
+      targetUnitId: state.combat?.target?.unitId || null,
+    });
+    dispatch({
+      type: 'SHOW_TOAST',
+      message: `${panel.context.unitName || 'Unit'} charge move set to ${inches}".`,
+      tone: 'good',
     });
     dispatch({ type: 'DICE_CLOSE' });
   });

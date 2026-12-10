@@ -40,6 +40,7 @@ import {
   dicePanelReducer,
   openAttackDicePanel,
   openAdvanceDicePanel,
+  openChargeDicePanel,
   openBattleShockDicePanel,
   openGenericDicePanel,
   refineDicePanel,
@@ -344,6 +345,42 @@ export function getUnitPhaseKey(step) {
 
 export function isUnitChecklistStep(step) {
   return step?.player && ['movement', 'charge', 'shooting', 'fight'].includes(step.phase);
+}
+
+function flowPlayerToKey(player) {
+  if (player === 'p1') return 'player1';
+  if (player === 'p2') return 'player2';
+  return null;
+}
+
+/** Clear charge move / chargedThisTurn at end of that player's turn (after Fight). */
+function clearChargeFlagsForPlayer(battleMap, playerKey) {
+  if (!battleMap?.unitsOnMap || !playerKey) return battleMap;
+  let changed = false;
+  const unitsOnMap = { ...battleMap.unitsOnMap };
+  for (const [key, entry] of Object.entries(unitsOnMap)) {
+    if (entry.player !== playerKey) continue;
+    if (entry.chargeRoll == null && !entry.chargedThisTurn && !entry.chargeTarget) continue;
+    unitsOnMap[key] = {
+      ...entry,
+      chargeRoll: null,
+      chargedThisTurn: false,
+      chargeTarget: null,
+    };
+    changed = true;
+  }
+  return changed ? { ...battleMap, unitsOnMap } : battleMap;
+}
+
+function clearChargeFlagsIfNeeded(state, fromIndex, toIndex) {
+  const nextStep = state.flow[toIndex];
+  // End of that player's turn: flags no longer needed for Lance / charge move.
+  if (nextStep?.id?.endsWith('-turn-end')) {
+    const playerKey = flowPlayerToKey(nextStep.player);
+    const battleMap = clearChargeFlagsForPlayer(state.battleMap, playerKey);
+    if (battleMap !== state.battleMap) return { ...state, battleMap };
+  }
+  return state;
 }
 
 function preserveStepIndex(state, flow) {
@@ -751,6 +788,7 @@ export function guideReducer(state, action) {
         combat: null,
         dicePanel: null,
       });
+      next = clearChargeFlagsIfNeeded(next, state.stepIndex, nextIndex);
       next = awardCpForStepIndex(next, nextIndex);
       return next;
     }
@@ -765,6 +803,7 @@ export function guideReducer(state, action) {
         combat: null,
         dicePanel: null,
       });
+      next = clearChargeFlagsIfNeeded(next, state.stepIndex, prevIndex);
       next = awardCpForStepIndex(next, prevIndex);
       return next;
     }
@@ -779,6 +818,7 @@ export function guideReducer(state, action) {
         combat: null,
         dicePanel: null,
       });
+      next = clearChargeFlagsIfNeeded(next, state.stepIndex, gotoIndex);
       next = awardCpForStepIndex(next, gotoIndex);
       return next;
     }
@@ -1001,6 +1041,86 @@ export function guideReducer(state, action) {
 
     case 'DICE_OPEN_ADVANCE': {
       return { ...state, dicePanel: refineDicePanel(openAdvanceDicePanel()) };
+    }
+
+    case 'DICE_OPEN_CHARGE': {
+      const battleMap = state.battleMap || createEmptyBattleMap();
+      const unitKey = action.unitKey || battleMap.selectedUnitKey;
+      const entry = unitKey ? battleMap.unitsOnMap?.[unitKey] : null;
+      const player = action.player || entry?.player;
+      const unitId = action.unitId || entry?.unitId;
+      if (!player || !unitId) {
+        return {
+          ...state,
+          toast: {
+            id: `toast-${Date.now()}`,
+            message: 'Select a unit on the map to roll a charge.',
+            tone: 'warn',
+          },
+        };
+      }
+      const unit = findUnitInArmy(state[player]?.army, unitId);
+      const key = unitKey || mapUnitKey(player, unitId);
+      return {
+        ...state,
+        dicePanel: refineDicePanel(
+          openChargeDicePanel({
+            player,
+            unitId,
+            unitName: unit?.name || entry?.name || 'Unit',
+            unitKey: key,
+          }),
+        ),
+      };
+    }
+
+    case 'APPLY_CHARGE_ROLL': {
+      const battleMap = state.battleMap || createEmptyBattleMap();
+      const inches = Math.max(0, Math.floor(Number(action.inches) || 0));
+      const unitKey = action.unitKey || mapUnitKey(action.player, action.unitId);
+      const entry = battleMap.unitsOnMap?.[unitKey];
+      if (!entry) {
+        return {
+          ...state,
+          toast: {
+            id: `toast-${Date.now()}`,
+            message: 'Deploy that unit on the map before setting a charge move.',
+            tone: 'warn',
+          },
+        };
+      }
+      let combat = state.combat;
+      if (action.targetPlayer && action.targetUnitId) {
+        combat = {
+          active: { player: action.player, unitId: action.unitId },
+          target: { player: action.targetPlayer, unitId: action.targetUnitId },
+        };
+      } else if (!combat?.active) {
+        combat = {
+          active: { player: action.player, unitId: action.unitId },
+          target: combat?.target || null,
+        };
+      }
+      return {
+        ...state,
+        combat,
+        battleMap: {
+          ...battleMap,
+          unitsOnMap: {
+            ...battleMap.unitsOnMap,
+            [unitKey]: {
+              ...entry,
+              chargeRoll: inches,
+              chargedThisTurn: true,
+              chargeTarget:
+                action.targetPlayer && action.targetUnitId
+                  ? { player: action.targetPlayer, unitId: action.targetUnitId }
+                  : entry.chargeTarget || null,
+            },
+          },
+          selectedUnitKey: unitKey,
+        },
+      };
     }
 
     case 'DICE_CLOSE':

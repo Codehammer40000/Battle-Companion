@@ -242,7 +242,7 @@ function phaseHint(state) {
   if (step.phase === 'shooting') return 'Click your unit (attacker) · Click enemy (target) · Check LoS & weapons.';
   if (step.phase === 'fight') return 'Select fighters · Resolve attacks on the table · Track wounds here.';
   if (step.phase === 'movement') return 'Select a unit · Drag models · Use move rings as a guide.';
-  if (step.phase === 'charge') return 'Declare charges · Move chargers on the map.';
+  if (step.phase === 'charge') return 'Select unit · Charge (2D6) · Move up to that many inches into Engagement Range.';
   if (step.phase === 'command') return 'Both sides gain Core CP · Resolve battle-shock & command abilities.';
   return step.detail || '';
 }
@@ -393,6 +393,7 @@ function renderSimChrome(state) {
         <span class="pro-context-label">Now</span>
         <span class="pro-context-hint">${esc(hint)}</span>
         ${renderRollAttacksBtn(state)}
+        ${renderChargeRollBtn(state)}
         <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="dice-open-generic" title="Ad hoc dice tray">Dice</button>
         <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="dice-open-advance" title="Advance: +D6 to Move">Advance</button>
         <span class="pro-hotkeys" title="Keyboard">[ ] phase · 1/2 armies · S save · T table · R roll</span>
@@ -605,6 +606,22 @@ function renderRollAttacksBtn(state) {
   if (!state.combat?.active?.unitId || !state.combat?.target?.unitId) return '';
   const isFight = String(step?.id || '').endsWith('-fight') || step?.phase === 'fight';
   return `<button type="button" class="ui-btn ui-btn-primary dice-open-attack-btn" data-action="dice-open-attack" title="Roll attacks with visual dice">${isFight ? 'Roll fight' : 'Roll attacks'}</button>`;
+}
+
+function renderChargeRollBtn(state) {
+  const step = getCurrentStep(state);
+  const isCharge = step?.phase === 'charge' || String(step?.id || '').includes('-charge');
+  if (!isCharge) return '';
+  const entry = state.battleMap?.selectedUnitKey
+    ? state.battleMap.unitsOnMap?.[state.battleMap.selectedUnitKey]
+    : null;
+  const rolled = entry?.chargeRoll != null ? Number(entry.chargeRoll) : null;
+  const label = rolled != null ? `Charge ${rolled}"` : 'Charge 2D6';
+  const title =
+    rolled != null
+      ? `Charge move set to ${rolled}" — click to re-roll 2D6`
+      : 'Select a unit, then roll 2D6 for charge range (becomes M this phase)';
+  return `<button type="button" class="ui-btn ${rolled != null ? 'ui-btn-ghost' : 'ui-btn-primary'} ui-btn-tiny" data-action="dice-open-charge" title="${esc(title)}">${esc(label)}</button>`;
 }
 
 function collectModelHighlights(state) {
@@ -827,13 +844,17 @@ function getSelectedRadii(state) {
   }
 
   if (phase === 'charge' || stepId.includes('-charge')) {
-    radii.push({
-      kind: 'charge',
-      x: model.x,
-      y: model.y,
-      radius: 12 + baseR,
-      label: 'Charge 12"',
-    });
+    const chargeInches = Number(entry?.chargeRoll);
+    if (Number.isFinite(chargeInches) && chargeInches > 0) {
+      radii.push({
+        kind: 'charge',
+        x: model.x,
+        y: model.y,
+        // Charge roll replaces M for this phase — measure from base edge
+        radius: chargeInches + baseR,
+        label: `Charge ${chargeInches}"`,
+      });
+    }
     radii.push({
       kind: 'engagement',
       x: model.x,
@@ -1327,6 +1348,9 @@ function bindBattleSimEvents(root, state, dispatch) {
   );
   root.querySelector('[data-action="dice-open-advance"]')?.addEventListener('click', () =>
     dispatch({ type: 'DICE_OPEN_ADVANCE' }),
+  );
+  root.querySelector('[data-action="dice-open-charge"]')?.addEventListener('click', () =>
+    dispatch({ type: 'DICE_OPEN_CHARGE' }),
   );
   root.querySelectorAll('[data-action="dice-open-ld"]').forEach((btn) => {
     btn.addEventListener('click', () =>

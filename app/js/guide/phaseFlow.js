@@ -78,7 +78,7 @@ function playerTurnSteps(playerKey, playerLabel) {
       id: `${playerKey}-charge`,
       phase: 'charge',
       label: 'Charge Phase',
-      detail: 'Declare charges and move charging units on the map.',
+      detail: 'Select a unit, roll 2D6 charge, then move up to that many inches into Engagement Range.',
       ruleRef: 'Core 11',
       player: playerKey,
     },
