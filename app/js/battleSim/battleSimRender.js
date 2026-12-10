@@ -554,30 +554,33 @@ function renderSimArmyList(state, playerKey) {
     </aside>`;
 }
 
-function renderSimWeaponBlocks(unit, playerKey, selectedWeapon, selectableRange, army) {
+function renderSimWeaponBlocks(unit, playerKey, selectedWeapon, selectableRange, army, selectableMelee = false) {
   const keywordRuleIndex = buildKeywordRuleIndex(unit, army);
   const kwContext = { player: playerKey, unitId: unit.id };
   const selectedIndex =
     selectedWeapon?.unitId === unit.id && Number.isInteger(selectedWeapon.weaponIndex)
       ? selectedWeapon.weaponIndex
       : null;
-  const tableOpts = {
+  const rangedOpts = {
     selectableRange: !!selectableRange,
-    selectedWeaponIndex: selectedIndex,
+    selectedWeaponIndex: selectableRange ? selectedIndex : null,
+    keywordsBelow: true,
+  };
+  const meleeOpts = {
+    selectableRange: !!selectableMelee,
+    selectedWeaponIndex: selectableMelee ? selectedIndex : null,
     keywordsBelow: true,
   };
   const ranged = unit.rangedWeapons?.length
     ? `<div class="combat-weapons-block">
-        <h5>Ranged${selectableRange ? ' <span class="hint-inline">(click weapon name for range)</span>' : ''}</h5>
-        ${renderWeaponTable(unit.rangedWeapons, 'ranged', keywordRuleIndex, kwContext, tableOpts)}
+        <h5>Ranged${selectableRange ? ' <span class="hint-inline">(click weapon to select · then target · Roll attacks)</span>' : ''}</h5>
+        ${renderWeaponTable(unit.rangedWeapons, 'ranged', keywordRuleIndex, kwContext, rangedOpts)}
       </div>`
     : '';
   const melee = unit.meleeWeapons?.length
     ? `<div class="combat-weapons-block">
-        <h5>Melee</h5>
-        ${renderWeaponTable(unit.meleeWeapons, 'melee', keywordRuleIndex, kwContext, {
-          keywordsBelow: true,
-        })}
+        <h5>Melee${selectableMelee ? ' <span class="hint-inline">(click weapon to select for fight)</span>' : ''}</h5>
+        ${renderWeaponTable(unit.meleeWeapons, 'melee', keywordRuleIndex, kwContext, meleeOpts)}
       </div>`
     : '';
   return { ranged, melee, keywordRuleIndex, kwContext };
@@ -642,6 +645,10 @@ function renderDatasheetPanel(state, playerKey, unitId, role) {
   const selectedWeapon = state.battleMap?.selectedWeapon || null;
   // Active shooter / general selection can pick weapons for range rings; targets show profiles read-only.
   const showWeaponPick = role === 'active' || role === 'selected';
+  const step = getCurrentStep(state);
+  const isFightAction =
+    isCombatActionStep(step) &&
+    (step?.phase === 'fight' || String(step?.id || '').endsWith('-fight'));
   const roleLabel = role === 'active' ? 'Attacker' : role === 'target' ? 'Target' : 'Datasheet';
   const variantClass =
     role === 'active' ? 'combat-overlay-active' : role === 'target' ? 'combat-overlay-target' : 'combat-overlay-selected';
@@ -661,8 +668,9 @@ function renderDatasheetPanel(state, playerKey, unitId, role) {
         unit,
         playerKey,
         selectedWeapon,
-        showWeaponPick,
+        showWeaponPick && !isFightAction,
         army,
+        showWeaponPick && isFightAction,
       );
       const roleTag = unit.isLeader ? 'Leader' : unitIsSupport(unit) ? 'Support' : '';
       const attachedToId = attachments[unit.id];

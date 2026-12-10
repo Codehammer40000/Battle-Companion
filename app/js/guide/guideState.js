@@ -890,21 +890,37 @@ export function guideReducer(state, action) {
           },
         };
       }
-      const attackerUnit = findUnitInArmy(state[active.player]?.army, active.unitId);
+      const army = state[active.player]?.army;
+      const attachments = state.leaderAttachments?.[active.player] || {};
+      const groupUnits = getCombatDisplayUnits(army, attachments, active.unitId);
       const targetUnit = findUnitInArmy(state[target.player]?.army, target.unitId);
-      if (!attackerUnit || !targetUnit) return state;
+      if (!groupUnits.length || !targetUnit) return state;
 
       const step = getCurrentStep(state);
       const isFight = String(step?.id || '').endsWith('-fight') || step?.phase === 'fight';
-      const weapons = isFight ? attackerUnit.meleeWeapons || [] : attackerUnit.rangedWeapons || [];
-      let weaponIndex = Number(action.weaponIndex);
-      if (!Number.isInteger(weaponIndex) || weaponIndex < 0) {
-        weaponIndex = state.battleMap?.selectedWeapon?.unitId === active.unitId
-          ? Number(state.battleMap.selectedWeapon.weaponIndex)
-          : 0;
+      const kind = isFight ? 'melee' : 'ranged';
+
+      // All weapons in the attached group (bodyguard + leaders), each with firer count
+      const weapons = [];
+      for (const u of groupUnits) {
+        const list = isFight ? u.meleeWeapons || [] : u.rangedWeapons || [];
+        const remaining = getRemainingModels(u, getUnitWoundsTaken(state, active.player, u.id));
+        if (remaining <= 0 || isUnitDead(state, active.player, u.id)) continue;
+        list.forEach((w, i) => {
+          const equipped = Math.max(1, Number(w.count) || 1);
+          const firers = Math.min(equipped, remaining);
+          weapons.push({
+            ...w,
+            count: equipped,
+            firers,
+            unitId: u.id,
+            unitName: u.name,
+            weaponIndex: i,
+            displayName: `${w.name}${equipped > 1 ? ` ×${equipped}` : ''} (${u.name})`,
+          });
+        });
       }
-      const weapon = weapons[weaponIndex] || weapons[0];
-      if (!weapon) {
+      if (!weapons.length) {
         return {
           ...state,
           toast: {
@@ -915,19 +931,41 @@ export function guideReducer(state, action) {
         };
       }
 
-      const modelCount = getRemainingModels(attackerUnit, getUnitWoundsTaken(state, active.player, active.unitId));
+      const selected = state.battleMap?.selectedWeapon;
+      let picked =
+        Number.isInteger(Number(action.weaponIndex)) && action.unitId
+          ? weapons.find(
+              (w) => w.unitId === action.unitId && w.weaponIndex === Number(action.weaponIndex),
+            )
+          : null;
+      if (!picked && selected?.unitId != null && Number.isInteger(selected.weaponIndex)) {
+        picked = weapons.find(
+          (w) => w.unitId === selected.unitId && w.weaponIndex === Number(selected.weaponIndex),
+        );
+      }
+
+      const attackerUnit =
+        findUnitInArmy(army, picked?.unitId) ||
+        findUnitInArmy(army, active.unitId) ||
+        groupUnits[0];
+      const weapon = picked || null;
+      const modelCount = weapon
+        ? Math.max(1, Number(weapon.firers) || Number(weapon.count) || 1)
+        : 1;
+
       const context = buildAttackContext({
         attackerPlayer: active.player,
         attackerUnit,
         targetPlayer: target.player,
         targetUnit,
-        weapon,
-        weaponIndex: Number.isInteger(weaponIndex) ? weaponIndex : 0,
+        weapon: weapon || weapons[0],
+        weaponIndex: weapon?.weaponIndex ?? 0,
         weapons,
-        modelCount,
-        kind: isFight ? 'melee' : 'ranged',
+        modelCount: weapon ? modelCount : weapons[0]?.firers || 1,
+        kind,
+        deferWeaponPick: !weapon,
       });
-      return { ...state, dicePanel: refineDicePanel(openAttackDicePanel(context)) };
+      return { ...state, dicePanel: refineDicePanel(openAttackDicePanel(context, { deferRoll: !weapon })) };
     }
 
     case 'DICE_OPEN_LD': {
@@ -1784,6 +1822,7 @@ export function guideReducer(state, action) {
           : {
               unitId: action.unitId,
               weaponIndex: Number(action.weaponIndex),
+              player: action.player || null,
             };
       // Toggle off if same weapon clicked again
       const cur = battleMap.selectedWeapon;
@@ -1792,11 +1831,27 @@ export function guideReducer(state, action) {
         next &&
         cur.unitId === next.unitId &&
         cur.weaponIndex === next.weaponIndex;
+      const selectedWeapon = same ? null : next;
+
+      // Selecting a weapon during shoot/fight also sets that model group as the attacker
+      let combat = state.combat;
+      const step = getCurrentStep(state);
+      if (selectedWeapon && isCombatActionStep(step) && action.player && action.unitId) {
+        const stepPlayer = step.player === 'p1' ? 'player1' : step.player === 'p2' ? 'player2' : null;
+        if (!stepPlayer || action.player === stepPlayer) {
+          combat = {
+            active: { player: action.player, unitId: action.unitId },
+            target: combat?.target || null,
+          };
+        }
+      }
+
       return {
         ...state,
+        combat,
         battleMap: {
           ...battleMap,
-          selectedWeapon: same ? null : next,
+          selectedWeapon,
         },
       };
     }

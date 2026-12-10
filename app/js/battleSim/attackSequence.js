@@ -49,6 +49,7 @@ export function buildAttackContext({
   weapons,
   modelCount,
   kind = 'ranged',
+  deferWeaponPick = false,
 }) {
   const attacksStat = weapon?.a || '1';
   const strength = parseStatNumber(weapon?.s, 4);
@@ -58,21 +59,25 @@ export function buildAttackContext({
   const rawInv = targetUnit?.stats?.InSv || '';
   const saveProfile = resolveSaveProfile(rawSv, weapon?.ap, rawInv);
   const fnp = parseSkillValue(targetUnit?.stats?.FNP);
+  const firers = Math.max(
+    1,
+    Number(weapon?.firers) || Number(modelCount) || Number(weapon?.count) || 1,
+  );
   return {
     mode: 'attack',
     kind,
     attackerPlayer,
-    attackerUnitId: attackerUnit?.id || null,
-    attackerName: attackerUnit?.name || 'Attacker',
+    attackerUnitId: attackerUnit?.id || weapon?.unitId || null,
+    attackerName: attackerUnit?.name || weapon?.unitName || 'Attacker',
     targetPlayer,
     targetUnitId: targetUnit?.id || null,
     targetName: targetUnit?.name || 'Target',
     weaponIndex,
-    weaponName: weapon?.name || 'Weapon',
+    weaponName: weapon?.displayName || weapon?.name || 'Weapon',
     weapon,
     weapons: weapons || [],
     attacksStat,
-    modelCount,
+    modelCount: firers,
     attackCount: 0,
     strength,
     toughness,
@@ -86,13 +91,13 @@ export function buildAttackContext({
     invuln: parseSkillValue(rawInv),
     fnp: fnp || null,
     saveProfile,
+    deferWeaponPick: !!deferWeaponPick,
     targetWoundsPerModel: targetUnit?.woundsPerModel || parseStatNumber(targetUnit?.stats?.W, 1) || 1,
   };
 }
 
 export function openAttackDicePanel(context, { deferRoll = true } = {}) {
-  const readyWeapon = context.weapon;
-  if (deferRoll || !readyWeapon) {
+  if (deferRoll || context.deferWeaponPick || !context.weapon) {
     return refineDicePanel({
       open: true,
       mode: 'attack',
@@ -105,7 +110,7 @@ export function openAttackDicePanel(context, { deferRoll = true } = {}) {
       pendingDamage: 0,
       allocationLog: [],
       log: [
-        `Choose weapon for ${context.attackerName} → ${context.targetName}, then roll.`,
+        `Choose which weapon profile is firing at ${context.targetName}. Counts are models equipped (e.g. Neo-volkite ×1, Heavy Bolt Pistol ×5).`,
       ],
     });
   }
@@ -113,8 +118,9 @@ export function openAttackDicePanel(context, { deferRoll = true } = {}) {
 }
 
 function startHitStage(context) {
-  const attackCount = gatherAttackDiceCount(context.attacksStat, context.modelCount);
-  const ctx = { ...context, attackCount };
+  const firers = Math.max(1, Number(context.modelCount) || Number(context.weapon?.firers) || Number(context.weapon?.count) || 1);
+  const attackCount = gatherAttackDiceCount(context.attacksStat, firers);
+  const ctx = { ...context, modelCount: firers, attackCount };
   const save = ctx.saveProfile;
   return refineDicePanel({
     open: true,
@@ -138,7 +144,7 @@ function startHitStage(context) {
     pendingDamage: 0,
     allocationLog: [],
     log: [
-      `Gathered ${attackCount} attack dice (${ctx.modelCount} models × A ${ctx.attacksStat}) with ${ctx.weaponName}.`,
+      `Gathered ${attackCount} attack dice (${firers} model${firers === 1 ? '' : 's'} with ${ctx.weapon?.name || ctx.weaponName} × A ${ctx.attacksStat}).`,
       `Hit on ${ctx.needHit}+ · Wound on ${ctx.needWound}+ (S${ctx.strength} vs T${ctx.toughness}).`,
       `Saves: ${save.label}${ctx.fnp ? ` · FNP ${ctx.fnp}+` : ''} · D ${ctx.damage}.`,
     ],
@@ -404,32 +410,48 @@ export function dicePanelReducer(panel, action) {
     case 'DICE_PICK_WEAPON': {
       if (panel.mode !== 'attack') return panel;
       const weapons = panel.context.weapons || [];
-      const idx = Number(action.weaponIndex);
-      const weapon = weapons[idx];
+      // Prefer group list index; also accept unitId+weaponIndex
+      let weapon =
+        Number.isInteger(Number(action.listIndex)) && weapons[Number(action.listIndex)]
+          ? weapons[Number(action.listIndex)]
+          : null;
+      if (!weapon && action.unitId != null && Number.isInteger(Number(action.weaponIndex))) {
+        weapon = weapons.find(
+          (w) => w.unitId === action.unitId && w.weaponIndex === Number(action.weaponIndex),
+        );
+      }
+      if (!weapon && Number.isInteger(Number(action.weaponIndex))) {
+        weapon = weapons[Number(action.weaponIndex)];
+      }
       if (!weapon) return panel;
       const kind = panel.context.kind;
       const strength = parseStatNumber(weapon?.s, 4);
       const needWound = requiredWoundRoll(strength, panel.context.toughness);
       const saveProfile = resolveSaveProfile(panel.context.rawSv, weapon?.ap, panel.context.rawInv);
+      const firers = Math.max(1, Number(weapon.firers) || Number(weapon.count) || 1);
       const ctx = {
         ...panel.context,
-        weaponIndex: idx,
+        attackerUnitId: weapon.unitId || panel.context.attackerUnitId,
+        attackerName: weapon.unitName || panel.context.attackerName,
+        weaponIndex: weapon.weaponIndex ?? Number(action.weaponIndex) ?? 0,
         weapon,
-        weaponName: weapon.name,
+        weaponName: weapon.displayName || weapon.name,
         attacksStat: weapon.a || '1',
+        modelCount: firers,
         strength,
         needHit: skillForWeapon(weapon, kind),
         needWound,
         ap: parseStatNumber(weapon.ap, 0) || 0,
         damage: weapon.d || '1',
         saveProfile,
+        deferWeaponPick: false,
       };
       return withAnnotated({
         ...panel,
         context: ctx,
         log: [
           ...(panel.log || []),
-          `Weapon selected: ${weapon.name} (A ${weapon.a}, ${kind === 'melee' ? 'WS' : 'BS'} ${weapon.ws || weapon.bs}, S ${weapon.s}, AP ${weapon.ap}, D ${weapon.d}).`,
+          `Weapon selected: ${weapon.name} ×${weapon.count || firers} (A ${weapon.a}, ${kind === 'melee' ? 'WS' : 'BS'} ${weapon.ws || weapon.bs}, S ${weapon.s}, AP ${weapon.ap}, D ${weapon.d}) — ${firers} firer${firers === 1 ? '' : 's'}.`,
         ],
       });
     }
@@ -437,7 +459,7 @@ export function dicePanelReducer(panel, action) {
     case 'DICE_START_HITS': {
       if (panel.mode !== 'attack' || panel.stage !== 'weapon') return panel;
       if (!panel.context?.weapon) return panel;
-      return startHitStage(panel.context);
+      return startHitStage({ ...panel.context, deferWeaponPick: false });
     }
 
     case 'DICE_ADVANCE_STAGE': {

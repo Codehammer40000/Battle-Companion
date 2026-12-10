@@ -94,15 +94,18 @@ export function renderDiceRollerPanel(state) {
     .join('');
 
   const weapons = ctx.weapons || [];
+  const selectedKey = `${ctx.attackerUnitId || ctx.weapon?.unitId || ''}::${ctx.weaponIndex}`;
   const weaponPicker =
     panel.mode === 'attack' && (panel.stage === 'weapon' || panel.stage === 'hit')
       ? `<div class="dice-weapon-picker">
           <span class="dice-mod-label">Weapon</span>
           ${weapons
-            .map(
-              (w, i) =>
-                `<button type="button" class="ui-btn ui-btn-tiny ${Number(ctx.weaponIndex) === i ? 'is-active' : ''}" data-action="dice-pick-weapon" data-weapon-index="${i}" title="A ${esc(w.a)} · S ${esc(w.s)} · AP ${esc(w.ap)} · D ${esc(w.d)}">${esc(w.name)}</button>`,
-            )
+            .map((w, i) => {
+              const key = `${w.unitId || ''}::${w.weaponIndex ?? i}`;
+              const active = key === selectedKey || (ctx.weapon === w);
+              const label = w.displayName || `${w.name}${w.count > 1 ? ` ×${w.count}` : ''}`;
+              return `<button type="button" class="ui-btn ui-btn-tiny ${active ? 'is-active' : ''}" data-action="dice-pick-weapon" data-list-index="${i}" data-unit-id="${esc(w.unitId || '')}" data-weapon-index="${w.weaponIndex ?? i}" title="A ${esc(w.a)} · S ${esc(w.s)} · AP ${esc(w.ap)} · D ${esc(w.d)} · ${w.firers || w.count || 1} firer(s)">${esc(label)}</button>`;
+            })
             .join('') || '<span class="dice-empty">No weapons</span>'}
         </div>`
       : '';
@@ -295,7 +298,12 @@ export function bindDiceRollerEvents(root, state, dispatch) {
   });
   root.querySelectorAll('[data-action="dice-pick-weapon"]').forEach((btn) => {
     btn.addEventListener('click', () =>
-      dispatch({ type: 'DICE_PICK_WEAPON', weaponIndex: Number(btn.dataset.weaponIndex) }),
+      dispatch({
+        type: 'DICE_PICK_WEAPON',
+        listIndex: Number(btn.dataset.listIndex),
+        unitId: btn.dataset.unitId || null,
+        weaponIndex: Number(btn.dataset.weaponIndex),
+      }),
     );
   });
   root.querySelectorAll('[data-action="dice-add-die"]').forEach((btn) => {

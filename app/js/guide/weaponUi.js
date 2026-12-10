@@ -72,11 +72,21 @@ export function renderWeaponTable(weapons, type, keywordRuleIndex = {}, context 
         ? renderWeaponKeywords(w.keywords, keywordRuleIndex, context)
         : esc(w.keywords || '—');
       const hasKeywords = kwParts.length > 0;
-      let nameCell = `<td class="weapon-name">${esc(w.name)}</td>`;
+      const count = Math.max(1, Number(w.count) || 1);
+      const countBadge = ` <span class="weapon-count">×${count}</span>`;
+      const displayName = `${w.name}`;
+      const titleBits = [
+        `${count} model${count === 1 ? '' : 's'} equipped`,
+        w.sourceModel ? `on ${w.sourceModel}` : '',
+        selectable ? 'Click to select for range / attacks' : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      let nameCell = `<td class="weapon-name">${esc(displayName)}${countBadge}</td>`;
       if (selectable) {
         const active = selectedIndex === i ? 'is-weapon-selected' : '';
         nameCell = `<td class="weapon-name">
-          <button type="button" class="weapon-range-btn ${active}" data-action="map-select-weapon" data-player="${context.player}" data-unit-id="${esc(context.unitId)}" data-weapon-index="${i}" title="Show this weapon's range on the map">${esc(w.name)}</button>
+          <button type="button" class="weapon-range-btn ${active}" data-action="map-select-weapon" data-player="${context.player}" data-unit-id="${esc(context.unitId)}" data-weapon-index="${i}" title="${esc(titleBits)}">${esc(displayName)}${countBadge}</button>
         </td>`;
       }
       const selectedClass = selectable && selectedIndex === i ? 'weapon-row-selected' : '';

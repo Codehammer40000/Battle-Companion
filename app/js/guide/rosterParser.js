@@ -104,6 +104,29 @@ function dedupeByKey(items, keyFn) {
   return out;
 }
 
+/** Merge weapons that share the same profile key, summing equipped model counts. */
+function mergeWeaponsByKey(items, keyFn) {
+  const map = new Map();
+  for (const item of items || []) {
+    const key = keyFn(item);
+    const existing = map.get(key);
+    if (!existing) {
+      map.set(key, { ...item, count: Math.max(1, Number(item.count) || 1) });
+      continue;
+    }
+    existing.count = (Number(existing.count) || 0) + Math.max(1, Number(item.count) || 1);
+    if (!existing.sourceModel && item.sourceModel) existing.sourceModel = item.sourceModel;
+  }
+  return [...map.values()];
+}
+
+function weaponProfileKey(w, kind) {
+  if (kind === 'melee') {
+    return `${w.name}::${w.a}::${w.ws}::${w.s}::${w.ap}::${w.d}::${w.keywords || ''}`;
+  }
+  return `${w.name}::${w.range}::${w.a}::${w.bs}::${w.s}::${w.ap}::${w.d}::${w.keywords || ''}`;
+}
+
 function ruleIdentityKey(rule) {
   if (!rule) return '';
   if (rule.id) return `id:${rule.id}`;
@@ -191,7 +214,15 @@ function pickPrimaryStats(profiles, unitName) {
   return (nonSergeant || profiles[0]).chars;
 }
 
-function collectWeapons(sel, typeName, out = []) {
+/**
+ * Collect weapon profiles with equipped model counts from New Recruit / BSData.
+ * Count comes from the selection that owns the profile (upgrade.number), else parent model.number.
+ */
+function collectWeapons(sel, typeName, out = [], sourceModel = '') {
+  const modelName =
+    sel.type === 'model' ? sel.name || sourceModel : sourceModel;
+  const ownCount = Math.max(1, Number(sel.number) || 1);
+
   for (const profile of sel.profiles || []) {
     if (profile.typeName !== typeName) continue;
     const chars = getProfileChars(profile);
@@ -205,10 +236,12 @@ function collectWeapons(sel, typeName, out = []) {
       ap: chars.AP || '',
       d: chars.D || '',
       keywords: isEmptyStat(chars.Keywords) ? '' : chars.Keywords,
+      count: ownCount,
+      sourceModel: modelName || sel.name || '',
     });
   }
   for (const child of sel.selections || []) {
-    collectWeapons(child, typeName, out);
+    collectWeapons(child, typeName, out, modelName);
   }
   return out;
 }
@@ -866,11 +899,13 @@ function parseUnit(sel) {
     return majorityCompositionBase(modelComposition);
   })();
 
-  const rangedWeapons = dedupeByKey(collectWeapons(sel, 'Ranged Weapons'), (w) =>
-    `${w.name}::${w.range}::${w.a}::${w.bs}::${w.s}::${w.ap}::${w.d}`,
+  const rangedWeapons = mergeWeaponsByKey(
+    collectWeapons(sel, 'Ranged Weapons'),
+    (w) => weaponProfileKey(w, 'ranged'),
   );
-  const meleeWeapons = dedupeByKey(collectWeapons(sel, 'Melee Weapons'), (w) =>
-    `${w.name}::${w.a}::${w.ws}::${w.s}::${w.ap}::${w.d}`,
+  const meleeWeapons = mergeWeaponsByKey(
+    collectWeapons(sel, 'Melee Weapons'),
+    (w) => weaponProfileKey(w, 'melee'),
   );
 
   const isLeader =
