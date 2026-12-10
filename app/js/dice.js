@@ -44,29 +44,49 @@ export function parseStatNumber(raw, fallback = null) {
 }
 
 /**
+ * Parse Attacks characteristic.
+ * Fixed "4" → fixed. "D6" / "D3" / "2D6" / "D6+3" → random expression.
+ */
+export function parseAttackStatExpr(aStat) {
+  const s = String(aStat ?? '').trim().toUpperCase().replace(/\s+/g, '');
+  if (!s) return { kind: 'fixed', value: 1, label: '1' };
+  const fixed = s.match(/^(\d+)$/);
+  if (fixed) {
+    return { kind: 'fixed', value: Number(fixed[1]), label: fixed[1] };
+  }
+  const dicePart = s.match(/^(\d*)D(\d+)([+-]\d+)?$/);
+  if (dicePart) {
+    const dice = dicePart[1] ? Number(dicePart[1]) : 1;
+    const faces = Number(dicePart[2]);
+    const mod = dicePart[3] ? Number(dicePart[3]) : 0;
+    return {
+      kind: 'random',
+      dice,
+      faces,
+      mod,
+      label: `${dice > 1 ? dice : ''}D${faces}${mod ? (mod > 0 ? `+${mod}` : `${mod}`) : ''}`,
+    };
+  }
+  const n = parseStatNumber(s, 1);
+  return { kind: 'fixed', value: Math.max(0, n ?? 1), label: String(n ?? 1) };
+}
+
+export function isRandomAttackStat(aStat) {
+  return parseAttackStatExpr(aStat).kind === 'random';
+}
+
+/**
  * Resolve an Attacks characteristic into a concrete count.
  * Fixed "4" → 4. "D6" / "D3" / "2D6" / "D6+3" rolled once per call.
  */
 export function rollAttackCharacteristic(aStat) {
-  const s = String(aStat ?? '').trim().toUpperCase().replace(/\s+/g, '');
-  if (!s) return 1;
-  const fixed = s.match(/^(\d+)$/);
-  if (fixed) return Number(fixed[1]);
-
+  const expr = parseAttackStatExpr(aStat);
+  if (expr.kind === 'fixed') return Math.max(0, expr.value);
   let total = 0;
-  const dicePart = s.match(/^(\d*)D(\d+)([+-]\d+)?$/);
-  if (dicePart) {
-    const n = dicePart[1] ? Number(dicePart[1]) : 1;
-    const faces = Number(dicePart[2]);
-    const mod = dicePart[3] ? Number(dicePart[3]) : 0;
-    for (let i = 0; i < n; i++) {
-      total += Math.floor(Math.random() * faces) + 1;
-    }
-    return Math.max(0, total + mod);
+  for (let i = 0; i < expr.dice; i++) {
+    total += Math.floor(Math.random() * expr.faces) + 1;
   }
-  // Fallback: first integer in the string
-  const n = parseStatNumber(s, 1);
-  return Math.max(0, n ?? 1);
+  return Math.max(0, total + expr.mod);
 }
 
 /**
@@ -148,20 +168,27 @@ function nextDieId() {
   return `d${Date.now().toString(36)}-${dieSeq}`;
 }
 
-export function createDie(value = null) {
-  const face = value == null ? rollD6() : Number(value);
+export function rollDie(faces = 6) {
+  const f = Math.max(2, Math.floor(Number(faces) || 6));
+  return Math.floor(Math.random() * f) + 1;
+}
+
+export function createDie(value = null, faces = 6) {
+  const f = Math.max(2, Math.floor(Number(faces) || 6));
+  const face = value == null ? rollDie(f) : Number(value);
   return {
     id: nextDieId(),
     value: face,
+    faces: f,
     selected: false,
     removed: false,
   };
 }
 
-export function createDicePool(count) {
+export function createDicePool(count, faces = 6) {
   const n = Math.max(0, Math.floor(Number(count) || 0));
   const dice = [];
-  for (let i = 0; i < n; i++) dice.push(createDie());
+  for (let i = 0; i < n; i++) dice.push(createDie(null, faces));
   return dice;
 }
 
@@ -187,7 +214,8 @@ export function selectAllDice(dice, selected = true) {
 export function rerollSelectedDice(dice) {
   return (dice || []).map((d) => {
     if (d.removed || !d.selected) return d;
-    return { ...d, value: rollD6(), selected: false };
+    const faces = d.faces || 6;
+    return { ...d, value: rollDie(faces), selected: false, faces };
   });
 }
 
@@ -199,8 +227,8 @@ export function removeDieById(dice, dieId) {
   return (dice || []).map((d) => (d.id === dieId ? { ...d, selected: false, removed: true } : d));
 }
 
-export function addDieToPool(dice, value = null) {
-  return [...(dice || []), createDie(value)];
+export function addDieToPool(dice, value = null, faces = 6) {
+  return [...(dice || []), createDie(value, faces)];
 }
 
 export function keepSuccessfulDice(dice, need, modifier = 0, mode = 'test') {
@@ -245,11 +273,21 @@ export function countPoolResults(dice, need, modifier = 0, mode = 'test') {
 export function gatherAttackDiceCount(attacksStat, modelCount) {
   const models = Math.max(0, Math.floor(Number(modelCount) || 0));
   if (!models) return 0;
-  const aStr = String(attacksStat ?? '').trim();
-  // Fixed A: multiply once
-  if (/^\d+$/.test(aStr)) return models * Number(aStr);
-  // Random A: roll per model
+  const expr = parseAttackStatExpr(attacksStat);
+  if (expr.kind === 'fixed') return models * expr.value;
   let total = 0;
-  for (let i = 0; i < models; i++) total += rollAttackCharacteristic(aStr || '1');
+  for (let i = 0; i < models; i++) total += rollAttackCharacteristic(attacksStat);
   return total;
+}
+
+/**
+ * Total attacks from a gather-stage pool.
+ * One expression per firer: sum(faces) + mod × firers.
+ */
+export function totalFromGatherPool(dice, attackExpr, firers = 1) {
+  const active = (dice || []).filter((d) => !d.removed);
+  const sum = active.reduce((s, d) => s + Number(d.value || 0), 0);
+  const mod = Number(attackExpr?.mod) || 0;
+  const n = Math.max(1, Math.floor(Number(firers) || 1));
+  return Math.max(0, sum + mod * n);
 }

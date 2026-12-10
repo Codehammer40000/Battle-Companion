@@ -10,6 +10,7 @@ import {
   createDicePool,
   createDie,
   gatherAttackDiceCount,
+  parseAttackStatExpr,
   parseSkillValue,
   parseStatNumber,
   removeDieById,
@@ -21,6 +22,7 @@ import {
   rollD6,
   selectAllDice,
   toggleDieSelected,
+  totalFromGatherPool,
 } from '../dice.js';
 
 export function createEmptyDicePanel() {
@@ -112,19 +114,74 @@ export function openAttackDicePanel(context, { deferRoll = true } = {}) {
       ],
     });
   }
-  return startHitStage(context);
+  return beginWeaponAttacks(context);
 }
 
-function startHitStage(context) {
-  // Prefer equipped/firer count on the weapon profile — never fall back to "1" while count is 5
-  const firers = Math.max(
+function resolveFirers(context) {
+  return Math.max(
     1,
     Number(context.weapon?.firers) ||
       Number(context.weapon?.count) ||
       Number(context.modelCount) ||
       1,
   );
-  const attackCount = gatherAttackDiceCount(context.attacksStat, firers);
+}
+
+/** Fixed A → hit stage. Random A (D6+3, etc.) → gather stage first. */
+function beginWeaponAttacks(context) {
+  const firers = resolveFirers(context);
+  const attackExpr = parseAttackStatExpr(context.attacksStat || context.weapon?.a || '1');
+  const ctx = { ...context, modelCount: firers, attackExpr };
+  if (attackExpr.kind === 'random') return startGatherStage(ctx);
+  return startHitStage(ctx);
+}
+
+function startGatherStage(context) {
+  const firers = resolveFirers(context);
+  const attackExpr = context.attackExpr || parseAttackStatExpr(context.attacksStat || '1');
+  const dicePerFirer = Math.max(1, Number(attackExpr.dice) || 1);
+  const faces = Math.max(2, Number(attackExpr.faces) || 6);
+  const pool = createDicePool(firers * dicePerFirer, faces);
+  const attacksNow = totalFromGatherPool(pool, attackExpr, firers);
+  const modLabel = attackExpr.mod
+    ? attackExpr.mod > 0
+      ? `+${attackExpr.mod}`
+      : `${attackExpr.mod}`
+    : '';
+  return refineDicePanel({
+    open: true,
+    mode: 'attack',
+    stage: 'gather',
+    modifier: 0,
+    context: { ...context, modelCount: firers, attackExpr, attackCount: attacksNow },
+    pool,
+    pos: context.pos || { x: 24, y: 120 },
+    summary: {
+      gathered: attacksNow,
+      hits: 0,
+      critHits: 0,
+      wounds: 0,
+      critWounds: 0,
+      saved: 0,
+      unsaved: 0,
+      damageRaw: 0,
+      damageFelt: 0,
+    },
+    pendingDamage: 0,
+    allocationLog: [],
+    log: [
+      `A ${attackExpr.label}: roll ${firers * dicePerFirer}D${faces}${modLabel ? ` then apply ${modLabel} per firer` : ''} for ${firers} firer${firers === 1 ? '' : 's'} (${context.weapon?.name || context.weaponName}).`,
+      `Current total attacks: ${attacksNow}. Confirm to roll that many hit dice.`,
+    ],
+  });
+}
+
+function startHitStage(context, attackCountOverride = null) {
+  const firers = resolveFirers(context);
+  const attackCount =
+    attackCountOverride != null
+      ? Math.max(0, Number(attackCountOverride) || 0)
+      : gatherAttackDiceCount(context.attacksStat, firers);
   const ctx = { ...context, modelCount: firers, attackCount };
   const save = ctx.saveProfile;
   return refineDicePanel({
@@ -134,7 +191,7 @@ function startHitStage(context) {
     modifier: 0,
     context: ctx,
     pool: createDicePool(attackCount),
-    pos: { x: 24, y: 120 },
+    pos: context.pos || { x: 24, y: 120 },
     summary: {
       gathered: attackCount,
       hits: 0,
@@ -149,7 +206,8 @@ function startHitStage(context) {
     pendingDamage: 0,
     allocationLog: [],
     log: [
-      `Gathered ${attackCount} attack dice (${firers} model${firers === 1 ? '' : 's'} with ${ctx.weapon?.name || ctx.weaponName} × A ${ctx.attacksStat}).`,
+      ...(context._gatherLog || []),
+      `Gathered ${attackCount} attack dice (${firers} model${firers === 1 ? '' : 's'} with ${ctx.weapon?.name || ctx.weaponName} · A ${ctx.attacksStat}).`,
       `Hit on ${ctx.needHit}+ · Wound on ${ctx.needWound}+ (S${ctx.strength} vs T${ctx.toughness}).`,
       `Saves: ${save.label}${ctx.fnp ? ` · FNP ${ctx.fnp}+` : ''} · D ${ctx.damage}.`,
     ],
@@ -229,6 +287,28 @@ function withAnnotated(panel) {
   if (!panel) return null;
   if (panel.stage === 'weapon' || panel.stage === 'apply' || panel.stage === 'done') {
     return { ...panel, live: panel.live || {} };
+  }
+  if (panel.stage === 'gather') {
+    const expr = panel.context?.attackExpr || parseAttackStatExpr(panel.context?.attacksStat || '1');
+    const firers = resolveFirers(panel.context || {});
+    const attacks = totalFromGatherPool(panel.pool, expr, firers);
+    const active = (panel.pool || []).filter((d) => !d.removed).length;
+    return {
+      ...panel,
+      context: { ...panel.context, attackCount: attacks, attackExpr: expr },
+      summary: { ...panel.summary, gathered: attacks },
+      live: {
+        need: null,
+        success: attacks,
+        critical: 0,
+        fail: 0,
+        active,
+        modifier: expr.mod || 0,
+        gatherAttacks: attacks,
+        gatherMod: expr.mod || 0,
+        gatherLabel: expr.label,
+      },
+    };
   }
   const need = stageNeed(panel);
   const mod = stageModifier(panel);
@@ -370,8 +450,12 @@ export function dicePanelReducer(panel, action) {
 
     case 'DICE_ADD_DIE': {
       const n = Math.max(1, Math.min(20, Number(action.count) || 1));
+      const faces =
+        panel.stage === 'gather'
+          ? panel.context?.attackExpr?.faces || 6
+          : panel.pool?.find((d) => !d.removed)?.faces || 6;
       let pool = panel.pool || [];
-      for (let i = 0; i < n; i++) pool = addDieToPool(pool);
+      for (let i = 0; i < n; i++) pool = [...pool, createDie(null, faces)];
       return withAnnotated({
         ...panel,
         pool,
@@ -403,10 +487,12 @@ export function dicePanelReducer(panel, action) {
     }
 
     case 'DICE_REROLL_ALL': {
-      const active = (panel.pool || []).filter((d) => !d.removed).length;
+      const activeDice = (panel.pool || []).filter((d) => !d.removed);
+      const active = activeDice.length;
+      const faces = activeDice[0]?.faces || 6;
       const next = {
         ...panel,
-        pool: createDicePool(active || (panel.mode === 'advance' ? 1 : 0)),
+        pool: createDicePool(active || (panel.mode === 'advance' ? 1 : 0), faces),
         log: [...(panel.log || []), `Rerolled all ${active} active dice.`],
       };
       return withAnnotated(next);
@@ -464,11 +550,30 @@ export function dicePanelReducer(panel, action) {
     case 'DICE_START_HITS': {
       if (panel.mode !== 'attack' || panel.stage !== 'weapon') return panel;
       if (!panel.context?.weapon) return panel;
-      return startHitStage({ ...panel.context, deferWeaponPick: false });
+      return beginWeaponAttacks({ ...panel.context, deferWeaponPick: false, pos: panel.pos });
     }
 
     case 'DICE_ADVANCE_STAGE': {
       if (panel.mode !== 'attack') return panel;
+
+      if (panel.stage === 'gather') {
+        const expr = panel.context?.attackExpr || parseAttackStatExpr(panel.context?.attacksStat || '1');
+        const firers = resolveFirers(panel.context || {});
+        const attacks = totalFromGatherPool(panel.pool, expr, firers);
+        return startHitStage(
+          {
+            ...panel.context,
+            modelCount: firers,
+            attackCount: attacks,
+            pos: panel.pos,
+            _gatherLog: [
+              ...(panel.log || []),
+              `A ${expr.label} = ${attacks} attack${attacks === 1 ? '' : 's'}. Re-rolling ${attacks} hit dice.`,
+            ],
+          },
+          attacks,
+        );
+      }
 
       if (panel.stage === 'hit') {
         const need = panel.context.needHit;

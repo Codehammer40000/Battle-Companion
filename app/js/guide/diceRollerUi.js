@@ -24,6 +24,10 @@ function stageTitle(panel) {
   if (panel.mode === 'advance') return 'Advance roll';
   if (panel.mode === 'generic') return panel.context?.label || 'Ad hoc dice';
   if (panel.stage === 'weapon') return 'Select weapon';
+  if (panel.stage === 'gather') {
+    const label = panel.context?.attackExpr?.label || panel.context?.attacksStat || 'A';
+    return `Roll attacks (A ${label})`;
+  }
   if (panel.stage === 'hit') return 'Roll to hit';
   if (panel.stage === 'wound') return 'Roll to wound';
   if (panel.stage === 'save') return 'Armor / invuln save';
@@ -34,6 +38,7 @@ function stageTitle(panel) {
 
 function stageNeed(panel) {
   if (panel.mode === 'battleshock') return panel.context?.need;
+  if (panel.stage === 'gather') return null;
   if (panel.stage === 'hit') return panel.context?.needHit;
   if (panel.stage === 'wound') return panel.context?.needWound;
   if (panel.stage === 'save') return panel.context?.saveProfile?.need;
@@ -43,6 +48,15 @@ function stageNeed(panel) {
 }
 
 function rulesStrip(panel) {
+  if (panel.stage === 'gather') {
+    const expr = panel.context?.attackExpr;
+    const mod = expr?.mod
+      ? expr.mod > 0
+        ? `+${expr.mod} per firer`
+        : `${expr.mod} per firer`
+      : 'no modifier';
+    return `<span>A is ${esc(expr?.label || 'random')}</span><span>${esc(mod)}</span><span>Total = dice sum + mod</span><span>Click = remove · Right-click = select</span>`;
+  }
   if (panel.stage === 'save') {
     return `<span>1s always fail</span><span>AP modifies armor</span><span>Invuln ignores AP</span><span>Click = remove · Right-click = select</span>`;
   }
@@ -162,14 +176,18 @@ export function renderDiceRollerPanel(state) {
 
   let advanceLabel = '';
   if (panel.mode === 'attack') {
-    if (panel.stage === 'weapon') advanceLabel = 'Roll to hit';
-    else if (panel.stage === 'hit') advanceLabel = 'Keep hits → Wound';
+    if (panel.stage === 'weapon') advanceLabel = 'Roll attacks';
+    else if (panel.stage === 'gather') {
+      const n = live.gatherAttacks ?? panel.summary?.gathered ?? 0;
+      advanceLabel = `Confirm ${n} attack${n === 1 ? '' : 's'} → Hit`;
+    } else if (panel.stage === 'hit') advanceLabel = 'Keep hits → Wound';
     else if (panel.stage === 'wound') advanceLabel = 'Keep wounds → Save';
     else if (panel.stage === 'save') advanceLabel = ctx.fnp ? 'Failed saves → FNP' : 'Failed saves → Damage';
     else if (panel.stage === 'fnp') advanceLabel = 'Apply damage';
   }
 
-  const showMods = panel.stage !== 'weapon' && panel.mode !== 'advance';
+  const showMods =
+    panel.stage !== 'weapon' && panel.stage !== 'gather' && panel.mode !== 'advance';
 
   return `
     <div class="dice-float" data-dice-float="1" style="left:${Number(pos.x) || 24}px;top:${Number(pos.y) || 120}px" role="dialog" aria-labelledby="dice-panel-title">
@@ -219,7 +237,12 @@ export function renderDiceRollerPanel(state) {
                 ? `<span class="${panel.summary?.success ? 'tone-good' : 'tone-bad'}">${panel.summary?.success ? 'Test passed' : 'Test failed'}</span>`
                 : panel.mode === 'advance'
                   ? `<span class="tone-good">Move +${live.advanceInches ?? 0}"</span>`
-                  : `<span>Active ${live.active ?? 0}</span>
+                  : panel.stage === 'gather'
+                    ? `<span>Dice ${live.active ?? 0}</span>
+                       <span class="tone-crit">A ${esc(live.gatherLabel || ctx.attackExpr?.label || '')}</span>
+                       ${live.gatherMod ? `<span>Mod ${live.gatherMod > 0 ? '+' : ''}${esc(live.gatherMod)} / firer</span>` : ''}
+                       <span class="tone-good">Attacks ${live.gatherAttacks ?? 0}</span>`
+                    : `<span>Active ${live.active ?? 0}</span>
                      <span class="tone-good">${successLabel(panel)} ${live.success ?? 0}</span>
                      ${panel.stage === 'hit' || panel.stage === 'wound' ? `<span class="tone-crit">Crit ${live.critical ?? 0}</span>` : ''}
                      <span class="tone-bad">${failLabel(panel)} ${live.fail ?? 0}</span>`
