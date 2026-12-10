@@ -94,19 +94,47 @@ export function renderDiceRollerPanel(state) {
     .join('');
 
   const weapons = ctx.weapons || [];
-  const selectedKey = `${ctx.attackerUnitId || ctx.weapon?.unitId || ''}::${ctx.weaponIndex}`;
-  const weaponPicker =
-    panel.mode === 'attack' && (panel.stage === 'weapon' || panel.stage === 'hit')
-      ? `<div class="dice-weapon-picker">
-          <span class="dice-mod-label">Weapon</span>
+  const selectedWeapon = ctx.weapon || null;
+  const selectedKey = `${selectedWeapon?.unitId || ctx.attackerUnitId || ''}::${selectedWeapon?.weaponIndex ?? ctx.weaponIndex}`;
+  const selectedLabel = selectedWeapon
+    ? selectedWeapon.displayName ||
+      `${selectedWeapon.name}${selectedWeapon.count > 1 ? ` ×${selectedWeapon.count}` : ''}`
+    : '';
+  const canPickWeapon = panel.mode === 'attack' && (panel.stage === 'weapon' || panel.stage === 'hit');
+  const weaponPicker = canPickWeapon
+    ? `<div class="dice-weapon-block">
+        ${
+          selectedWeapon
+            ? `<div class="dice-weapon-selected" aria-live="polite">
+                <span class="dice-weapon-selected-label">Selected</span>
+                <strong>${esc(selectedLabel)}</strong>
+                <span class="dice-weapon-selected-stats">A ${esc(selectedWeapon.a)} · ${panel.context?.kind === 'melee' ? 'WS' : 'BS'} ${esc(selectedWeapon.ws || selectedWeapon.bs || '—')} · S ${esc(selectedWeapon.s)} · AP ${esc(selectedWeapon.ap)} · D ${esc(selectedWeapon.d)} · ${esc(String(selectedWeapon.firers || selectedWeapon.count || 1))} firer${Number(selectedWeapon.firers || selectedWeapon.count || 1) === 1 ? '' : 's'}</span>
+              </div>`
+            : `<div class="dice-weapon-selected is-empty">Select a weapon profile below</div>`
+        }
+        <div class="dice-weapon-picker" role="listbox" aria-label="Weapon profiles">
+          <span class="dice-mod-label">Profiles</span>
           ${weapons
             .map((w, i) => {
               const key = `${w.unitId || ''}::${w.weaponIndex ?? i}`;
-              const active = key === selectedKey || (ctx.weapon === w);
+              const active =
+                !!selectedWeapon &&
+                (key === selectedKey ||
+                  (w.unitId === selectedWeapon.unitId &&
+                    Number(w.weaponIndex) === Number(selectedWeapon.weaponIndex)) ||
+                  (w.name === selectedWeapon.name &&
+                    w.unitId === selectedWeapon.unitId &&
+                    Number(w.count) === Number(selectedWeapon.count)));
               const label = w.displayName || `${w.name}${w.count > 1 ? ` ×${w.count}` : ''}`;
-              return `<button type="button" class="ui-btn ui-btn-tiny ${active ? 'is-active' : ''}" data-action="dice-pick-weapon" data-list-index="${i}" data-unit-id="${esc(w.unitId || '')}" data-weapon-index="${w.weaponIndex ?? i}" title="A ${esc(w.a)} · S ${esc(w.s)} · AP ${esc(w.ap)} · D ${esc(w.d)} · ${w.firers || w.count || 1} firer(s)">${esc(label)}</button>`;
+              return `<button type="button" class="dice-weapon-btn ${active ? 'is-weapon-selected' : ''}" data-action="dice-pick-weapon" data-list-index="${i}" data-unit-id="${esc(w.unitId || '')}" data-weapon-index="${w.weaponIndex ?? i}" role="option" aria-selected="${active ? 'true' : 'false'}" title="A ${esc(w.a)} · S ${esc(w.s)} · AP ${esc(w.ap)} · D ${esc(w.d)} · ${w.firers || w.count || 1} firer(s)">${active ? '<span class="dice-weapon-check" aria-hidden="true">✓</span> ' : ''}<span class="dice-weapon-btn-name">${esc(label)}</span></button>`;
             })
             .join('') || '<span class="dice-empty">No weapons</span>'}
+        </div>
+      </div>`
+    : panel.mode === 'attack' && selectedWeapon
+      ? `<div class="dice-weapon-selected dice-weapon-selected-sticky" aria-live="polite">
+          <span class="dice-weapon-selected-label">Weapon</span>
+          <strong>${esc(selectedLabel)}</strong>
         </div>`
       : '';
 
