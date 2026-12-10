@@ -108,11 +108,20 @@ function renderMeasurements(measurements) {
   return `<g class="map-measurements">${lines}${labels}</g>`;
 }
 
+function radiusStroke(kind) {
+  if (kind === 'move') return '#38bdf8';
+  if (kind === 'charge') return '#fb923c';
+  if (kind === 'engagement') return '#f87171';
+  if (kind === 'pile') return '#c084fc';
+  return '#fbbf24';
+}
+
 function renderRadii(radii) {
   return (radii || [])
     .map((r) => {
-      const stroke = r.kind === 'move' ? '#38bdf8' : '#fbbf24';
-      return `<circle cx="${toPx(r.x)}" cy="${toPx(r.y)}" r="${toPx(r.radius)}" fill="${stroke}" fill-opacity="0.08" stroke="${stroke}" stroke-width="2" stroke-dasharray="6 4" pointer-events="none" />`;
+      const stroke = radiusStroke(r.kind);
+      const dash = r.kind === 'engagement' ? '2 3' : '6 4';
+      return `<circle cx="${toPx(r.x)}" cy="${toPx(r.y)}" r="${toPx(r.radius)}" fill="${stroke}" fill-opacity="0.08" stroke="${stroke}" stroke-width="2" stroke-dasharray="${dash}" pointer-events="none" />`;
     })
     .join('');
 }

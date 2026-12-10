@@ -131,6 +131,15 @@ try {
       e.preventDefault();
       const btn = document.querySelector('[data-action="toggle-army-drawer"][data-player="player2"].army-drawer-toggle');
       btn?.click();
+      return;
+    }
+    if (e.key === 'r' || e.key === 'R') {
+      e.preventDefault();
+      if (state.combat?.active?.unitId && state.combat?.target?.unitId) {
+        dispatch({ type: 'DICE_OPEN_ATTACK' });
+      } else {
+        dispatch({ type: 'DICE_OPEN_GENERIC', count: 1, need: 4, label: 'Free roll' });
+      }
     }
   });
 

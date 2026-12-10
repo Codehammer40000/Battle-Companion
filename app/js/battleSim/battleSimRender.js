@@ -19,12 +19,15 @@ import {
   isGroupBattleShocked,
   getBattleShockActivePlayer,
   groupMustTakeBattleShockTest,
+  isUnitChecklistStep,
+  getUnitPhaseKey,
 } from '../guide/guideState.js';
 import { getAllAbilitiesForStep } from '../guide/abilityMapper.js';
 import { getUnitDisplayAbilities, buildKeywordRuleIndex } from '../guide/rosterParser.js';
 import { renderWeaponTable, renderKeywordList, renderKeywordRulePopover } from '../guide/weaponUi.js';
 import { renderStratagemsBtn, renderStratagemPanel, bindStratagemEvents } from '../guide/stratagemUi.js';
 import { renderHelpQuestionBtn, renderHelpGuidePanel, bindHelpGuideEvents } from '../guide/helpGuideUi.js';
+import { renderDiceRollerPanel, bindDiceRollerEvents } from '../guide/diceRollerUi.js';
 import { BATTLE_LAYOUTS, getAllLayouts, getLayoutById } from './layouts.js';
 import {
   beginImportSession,
@@ -270,7 +273,7 @@ function renderSessionPanel(state) {
         </div>
         <div class="session-panel-body">
           <p class="session-help">
-            Host a room, export a battle snapshot, and send it to your opponent. They join with the room code and import to sync the table. Live peer sync can plug into this same session model later.
+            Host or join a room code, then export/import snapshots to sync. Live same-browser tab sync is scaffolding in; full peer rooms are next. Import overwrites the table after confirm.
           </p>
           <label class="session-field">
             <span>Table name</span>
@@ -389,7 +392,9 @@ function renderSimChrome(state) {
       <div class="pro-context-bar">
         <span class="pro-context-label">Now</span>
         <span class="pro-context-hint">${esc(hint)}</span>
-        <span class="pro-hotkeys" title="Keyboard">[ ] phase · 1/2 armies · S save · T table</span>
+        ${renderRollAttacksBtn(state)}
+        <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="dice-open-generic" title="Open free dice tray">Dice</button>
+        <span class="pro-hotkeys" title="Keyboard">[ ] phase · 1/2 armies · S save · T table · R roll</span>
       </div>
     </header>`;
 }
@@ -477,6 +482,10 @@ function renderSimArmyList(state, playerKey) {
 
   const attachments = state.leaderAttachments?.[playerKey] || {};
   const selected = parseMapUnitKey(state.battleMap?.selectedUnitKey);
+  const step = getCurrentStep(state);
+  const checklistOn = isUnitChecklistStep(step);
+  const phaseKey = getUnitPhaseKey(step);
+  const usedSet = new Set(state.unitPhaseUsed?.[phaseKey] || []);
   const units = army.units
     .map((u) => {
       const dead = isUnitDead(state, playerKey, u.id);
@@ -503,12 +512,17 @@ function renderSimArmyList(state, playerKey) {
         (selected?.unitId === u.id || selected?.unitId === group.groupId)
           ? 'selected'
           : '';
+      const acted = usedSet.has(u.id);
+      const actedBtn = checklistOn
+        ? `<button type="button" class="ui-btn ui-btn-tiny ${acted ? 'is-active' : 'ui-btn-ghost'}" data-action="toggle-unit-used" data-player="${playerKey}" data-unit-id="${esc(u.id)}" title="Mark acted this phase">${acted ? 'Acted' : 'Act'}</button>`
+        : '';
       return `
-        <div class="sim-unit-row ${dead ? 'is-dead' : ''} ${sel}" data-unit-key="${esc(mapUnitKey(playerKey, u.id))}">
+        <div class="sim-unit-row ${dead ? 'is-dead' : ''} ${sel} ${acted ? 'has-acted' : ''}" data-unit-key="${esc(mapUnitKey(playerKey, u.id))}">
           <button type="button" class="sim-unit-select" data-action="map-select-unit" data-player="${playerKey}" data-unit-id="${esc(u.id)}">
             <strong>${esc(u.name)}</strong>
             <span class="sim-unit-meta">${remaining}${baseHint}${attachHint ? ` · ${esc(attachHint)}` : ''} · ${esc(u.statsLine || '')}</span>
           </button>
+          ${actedBtn}
           <button type="button" class="ui-btn ui-btn-tiny ${onMap ? 'withdraw-btn' : 'deploy-btn'}" data-action="${onMap ? 'map-withdraw-unit' : 'map-deploy-unit'}" data-player="${playerKey}" data-unit-id="${esc(u.id)}" ${dead ? 'disabled' : ''} title="${onMap ? 'Withdraw from map' : 'Deploy to map'}">
             ${onMap ? 'Withdraw' : 'Deploy'}
           </button>
@@ -575,7 +589,18 @@ function renderSimShockBtn(state, playerKey, unitId) {
   const group = getUnitGroupInfo(army, attachments, unitId);
   if (isUnitDead(state, playerKey, unitId)) return '';
   const shocked = isGroupBattleShocked(state, playerKey, group.groupId);
-  return `<button type="button" class="unit-shock-btn ${shocked ? 'shocked' : ''}" data-action="toggle-battle-shock" data-player="${playerKey}" data-group-id="${esc(group.groupId)}">BattleShocked</button>`;
+  return `<span class="unit-shock-controls">
+    <button type="button" class="unit-shock-btn ${shocked ? 'shocked' : ''}" data-action="toggle-battle-shock" data-player="${playerKey}" data-group-id="${esc(group.groupId)}" title="Toggle Battle-shocked marker">BattleShocked</button>
+    <button type="button" class="ui-btn ui-btn-tiny ui-btn-ghost" data-action="dice-open-ld" data-player="${playerKey}" data-unit-id="${esc(group.groupId)}" title="Auto-roll 2D6 battle-shock test">Test LD</button>
+  </span>`;
+}
+
+function renderRollAttacksBtn(state) {
+  const step = getCurrentStep(state);
+  if (!isCombatActionStep(step)) return '';
+  if (!state.combat?.active?.unitId || !state.combat?.target?.unitId) return '';
+  const isFight = String(step?.id || '').endsWith('-fight') || step?.phase === 'fight';
+  return `<button type="button" class="ui-btn ui-btn-primary dice-open-attack-btn" data-action="dice-open-attack" title="Roll attacks with visual dice">${isFight ? 'Roll fight' : 'Roll attacks'}</button>`;
 }
 
 function collectModelHighlights(state) {
@@ -789,6 +814,40 @@ function getSelectedRadii(state) {
       y: model.y,
       // Measure from base edge, not center
       radius: parseMoveInches(moveUnit?.statsLine, moveUnit?.stats) + baseR,
+    });
+  }
+
+  if (phase === 'charge' || stepId.includes('-charge')) {
+    radii.push({
+      kind: 'charge',
+      x: model.x,
+      y: model.y,
+      radius: 12 + baseR,
+      label: 'Charge 12"',
+    });
+    radii.push({
+      kind: 'engagement',
+      x: model.x,
+      y: model.y,
+      radius: 1 + baseR,
+      label: 'Engagement',
+    });
+  }
+
+  if (phase === 'fight' || stepId.endsWith('-fight')) {
+    radii.push({
+      kind: 'engagement',
+      x: model.x,
+      y: model.y,
+      radius: 1 + baseR,
+      label: 'Engagement',
+    });
+    radii.push({
+      kind: 'pile',
+      x: model.x,
+      y: model.y,
+      radius: 3 + baseR,
+      label: 'Pile-in / consolidate',
     });
   }
 
@@ -1073,10 +1132,12 @@ export function renderBattleSim(root, state, dispatch) {
       ${renderStratagemPanel(state)}
       ${renderArmyRulesPanel(state)}
       ${renderSessionPanel(state)}
+      ${renderDiceRollerPanel(state)}
       ${renderHelpGuidePanel(state)}
     </div>`;
 
   bindBattleSimEvents(root, state, dispatch);
+  bindDiceRollerEvents(root, state, dispatch);
   rebuildModelElementIndex(root.querySelector('.battle-map-svg'));
   scheduleToastClear(dispatch, state.toast);
 }
@@ -1249,6 +1310,18 @@ function bindBattleSimEvents(root, state, dispatch) {
     dispatch({ type: 'CLEAR_TOAST' }),
   );
 
+  root.querySelector('[data-action="dice-open-attack"]')?.addEventListener('click', () =>
+    dispatch({ type: 'DICE_OPEN_ATTACK' }),
+  );
+  root.querySelector('[data-action="dice-open-generic"]')?.addEventListener('click', () =>
+    dispatch({ type: 'DICE_OPEN_GENERIC', count: 1, need: 4, label: 'Free roll' }),
+  );
+  root.querySelectorAll('[data-action="dice-open-ld"]').forEach((btn) => {
+    btn.addEventListener('click', () =>
+      dispatch({ type: 'DICE_OPEN_LD', player: btn.dataset.player, unitId: btn.dataset.unitId }),
+    );
+  });
+
   root.querySelector('[data-action="toggle-session-panel"]')?.addEventListener('click', () =>
     dispatch({ type: state.session?.panelOpen ? 'CLOSE_SESSION_PANEL' : 'OPEN_SESSION_PANEL' }),
   );
@@ -1297,6 +1370,13 @@ function bindBattleSimEvents(root, state, dispatch) {
   root.querySelector('input[data-action="import-snapshot"]')?.addEventListener('change', (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (state.started || state.player1?.army || state.player2?.army) {
+      const ok = confirm('Importing a snapshot overwrites the current table. Continue?');
+      if (!ok) {
+        e.target.value = '';
+        return;
+      }
+    }
     const reader = new FileReader();
     reader.onload = () => {
       try {
@@ -1330,6 +1410,12 @@ function bindBattleSimEvents(root, state, dispatch) {
     btn.addEventListener('click', () =>
       dispatch({ type: 'MAP_SELECT_UNIT', player: btn.dataset.player, unitId: btn.dataset.unitId }),
     );
+  });
+  root.querySelectorAll('[data-action="toggle-unit-used"]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      dispatch({ type: 'TOGGLE_UNIT_USED', unitId: btn.dataset.unitId });
+    });
   });
 
   root.querySelectorAll('[data-action="map-select-weapon"]').forEach((btn) => {

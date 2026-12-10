@@ -13,6 +13,7 @@ export function createEmptySession() {
     label: '',
     lastExportAt: null,
     lastImportAt: null,
+    liveConnected: false,
   };
 }
 
@@ -90,7 +91,31 @@ export function downloadSnapshotJson(snapshot, filename) {
 export function sessionStatusLabel(session) {
   if (!session || session.role === 'solo') return 'Local table';
   const room = session.roomCode ? `Room ${session.roomCode}` : 'Room';
-  if (session.role === 'host') return `Host · ${room}`;
-  if (session.role === 'guest') return `Guest · ${room}`;
-  return room;
+  const live = session.liveConnected ? ' · Live' : '';
+  if (session.role === 'host') return `Host · ${room}${live}`;
+  if (session.role === 'guest') return `Guest · ${room}${live}`;
+  return `${room}${live}`;
+}
+
+/**
+ * Same-browser live channel foundation (BroadcastChannel).
+ * Two tabs with the same room code can exchange snapshots until WebRTC peer hosting lands.
+ */
+export function createLiveChannel(roomCode) {
+  if (!roomCode || typeof BroadcastChannel === 'undefined') return null;
+  try {
+    return new BroadcastChannel(`wh40k-battle-live-${String(roomCode).toUpperCase()}`);
+  } catch (_) {
+    return null;
+  }
+}
+
+export function postLiveSnapshot(channel, snapshot) {
+  if (!channel || !snapshot) return false;
+  try {
+    channel.postMessage({ type: 'battle-snapshot', snapshot });
+    return true;
+  } catch (_) {
+    return false;
+  }
 }

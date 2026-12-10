@@ -3249,3 +3249,224 @@ tr.weapon-row-selected td {
 .file-btn {
   cursor: pointer;
 }
+
+.sim-unit-row.has-acted {
+  opacity: 0.72;
+}
+
+.unit-shock-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  align-items: center;
+}
+
+.dice-open-attack-btn {
+  flex-shrink: 0;
+}
+
+/* Visual dice roller */
+.dice-panel-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 85;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0.75rem;
+  background: rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(2px);
+}
+
+.dice-panel {
+  width: min(52rem, 100%);
+  max-height: min(88dvh, 40rem);
+  overflow: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+}
+
+.dice-panel-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem 0.65rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.dice-panel-header h2 {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  color: var(--gold);
+  letter-spacing: 0.03em;
+}
+
+.dice-panel-meta {
+  margin-top: 0.2rem;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.dice-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem 1.1rem;
+}
+
+.dice-rules-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.85rem;
+  font-size: 0.68rem;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.dice-mod-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.dice-mod-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-right: 0.25rem;
+}
+
+.dice-tray {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  min-height: 3.5rem;
+  padding: 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.dice-face {
+  position: relative;
+  width: 2.55rem;
+  height: 2.55rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.45rem;
+  background: #2a2420;
+  color: var(--text);
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.12s ease, background 0.12s ease, transform 0.12s ease;
+}
+
+.dice-face:hover:not(:disabled) {
+  border-color: var(--gold);
+  transform: translateY(-1px);
+}
+
+.dice-face.is-selected {
+  outline: 2px solid var(--gold);
+  outline-offset: 1px;
+}
+
+.dice-face.is-success {
+  background: rgba(74, 222, 128, 0.18);
+  border-color: rgba(74, 222, 128, 0.55);
+}
+
+.dice-face.is-crit {
+  background: rgba(212, 168, 83, 0.28);
+  border-color: var(--gold);
+  color: #ffe6a8;
+}
+
+.dice-face.is-fail {
+  background: rgba(248, 113, 113, 0.14);
+  border-color: rgba(248, 113, 113, 0.45);
+  opacity: 0.85;
+}
+
+.dice-face.is-removed {
+  opacity: 0.25;
+  text-decoration: line-through;
+  cursor: default;
+}
+
+.dice-tag {
+  position: absolute;
+  right: 0.15rem;
+  bottom: 0.1rem;
+  font-size: 0.45rem;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.dice-live-stats,
+.dice-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem 0.85rem;
+  font-size: 0.78rem;
+  color: var(--text-dim);
+}
+
+.dice-live-stats .tone-good,
+.dice-summary .tone-good {
+  color: var(--green);
+}
+
+.dice-live-stats .tone-crit {
+  color: var(--gold);
+}
+
+.dice-live-stats .tone-bad {
+  color: var(--red);
+}
+
+.dice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.dice-log {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.dice-log ul {
+  margin: 0.4rem 0 0;
+  padding-left: 1.1rem;
+}
+
+.dice-empty {
+  color: var(--muted);
+  font-size: 0.8rem;
+  padding: 0.5rem;
+}
+
+@media (max-width: 720px) {
+  .dice-panel-backdrop {
+    align-items: stretch;
+    padding: 0;
+  }
+
+  .dice-panel {
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+}

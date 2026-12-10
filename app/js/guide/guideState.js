@@ -35,6 +35,14 @@ import {
   generateRoomCode,
   parseBattleSnapshot,
 } from '../battleSim/battleSession.js';
+import {
+  buildAttackContext,
+  dicePanelReducer,
+  openAttackDicePanel,
+  openBattleShockDicePanel,
+  openGenericDicePanel,
+  refineDicePanel,
+} from '../battleSim/attackSequence.js';
 
 const STORAGE_KEY = 'wh40k-battle-guide-v2';
 
@@ -77,7 +85,17 @@ export function createInitialGuideState() {
     layoutImport: null,
     session: createEmptySession(),
     toast: null,
+    dicePanel: null,
     appEdition: 'pro-v1',
+  };
+}
+
+function clearMapLos(state) {
+  if (!state.battleMap) return state;
+  if (!state.battleMap.losPreview) return state;
+  return {
+    ...state,
+    battleMap: { ...state.battleMap, losPreview: null },
   };
 }
 
@@ -324,8 +342,7 @@ export function getUnitPhaseKey(step) {
 }
 
 export function isUnitChecklistStep(step) {
-  if (isCombatActionStep(step)) return false;
-  return step?.player && ['movement', 'charge'].includes(step.phase);
+  return step?.player && ['movement', 'charge', 'shooting', 'fight'].includes(step.phase);
 }
 
 function preserveStepIndex(state, flow) {
@@ -725,7 +742,14 @@ export function guideReducer(state, action) {
       const completed = { ...state.completedSteps, [step?.id]: true };
       const nextIndex = Math.min(state.stepIndex + 1, state.flow.length - 1);
       const roundSnapshots = navigateSteps(state, nextIndex, state.stepIndex);
-      let next = { ...state, stepIndex: nextIndex, completedSteps: completed, roundSnapshots, combat: null };
+      let next = clearMapLos({
+        ...state,
+        stepIndex: nextIndex,
+        completedSteps: completed,
+        roundSnapshots,
+        combat: null,
+        dicePanel: null,
+      });
       next = awardCpForStepIndex(next, nextIndex);
       return next;
     }
@@ -733,7 +757,13 @@ export function guideReducer(state, action) {
     case 'PREV_STEP': {
       const prevIndex = Math.max(0, state.stepIndex - 1);
       const roundSnapshots = navigateSteps(state, prevIndex, state.stepIndex);
-      let next = { ...state, stepIndex: prevIndex, roundSnapshots, combat: null };
+      let next = clearMapLos({
+        ...state,
+        stepIndex: prevIndex,
+        roundSnapshots,
+        combat: null,
+        dicePanel: null,
+      });
       next = awardCpForStepIndex(next, prevIndex);
       return next;
     }
@@ -741,7 +771,13 @@ export function guideReducer(state, action) {
     case 'GOTO_STEP': {
       const gotoIndex = Math.max(0, Math.min(action.index, state.flow.length - 1));
       const roundSnapshots = navigateSteps(state, gotoIndex, state.stepIndex);
-      let next = { ...state, stepIndex: gotoIndex, roundSnapshots, combat: null };
+      let next = clearMapLos({
+        ...state,
+        stepIndex: gotoIndex,
+        roundSnapshots,
+        combat: null,
+        dicePanel: null,
+      });
       next = awardCpForStepIndex(next, gotoIndex);
       return next;
     }
@@ -839,6 +875,90 @@ export function guideReducer(state, action) {
     case 'CLEAR_TOAST':
       if (action.expectId && state.toast?.id && state.toast.id !== action.expectId) return state;
       return { ...state, toast: null };
+
+    case 'DICE_OPEN_ATTACK': {
+      const active = state.combat?.active;
+      const target = state.combat?.target;
+      if (!active?.player || !active.unitId || !target?.player || !target.unitId) {
+        return {
+          ...state,
+          toast: {
+            id: `toast-${Date.now()}`,
+            message: 'Select attacker and target on the map first.',
+            tone: 'warn',
+          },
+        };
+      }
+      const attackerUnit = findUnitInArmy(state[active.player]?.army, active.unitId);
+      const targetUnit = findUnitInArmy(state[target.player]?.army, target.unitId);
+      if (!attackerUnit || !targetUnit) return state;
+
+      const step = getCurrentStep(state);
+      const isFight = String(step?.id || '').endsWith('-fight') || step?.phase === 'fight';
+      const weapons = isFight ? attackerUnit.meleeWeapons || [] : attackerUnit.rangedWeapons || [];
+      let weaponIndex = Number(action.weaponIndex);
+      if (!Number.isInteger(weaponIndex) || weaponIndex < 0) {
+        weaponIndex = state.battleMap?.selectedWeapon?.unitId === active.unitId
+          ? Number(state.battleMap.selectedWeapon.weaponIndex)
+          : 0;
+      }
+      const weapon = weapons[weaponIndex] || weapons[0];
+      if (!weapon) {
+        return {
+          ...state,
+          toast: {
+            id: `toast-${Date.now()}`,
+            message: `No ${isFight ? 'melee' : 'ranged'} weapons on that unit.`,
+            tone: 'warn',
+          },
+        };
+      }
+
+      const modelCount = getRemainingModels(attackerUnit, getUnitWoundsTaken(state, active.player, active.unitId));
+      const context = buildAttackContext({
+        attackerPlayer: active.player,
+        attackerUnit,
+        targetPlayer: target.player,
+        targetUnit,
+        weapon,
+        weaponIndex,
+        modelCount,
+        kind: isFight ? 'melee' : 'ranged',
+      });
+      return { ...state, dicePanel: refineDicePanel(openAttackDicePanel(context)) };
+    }
+
+    case 'DICE_OPEN_LD': {
+      const player = action.player;
+      const unitId = action.unitId;
+      const unit = findUnitInArmy(state[player]?.army, unitId);
+      if (!unit) return state;
+      return { ...state, dicePanel: refineDicePanel(openBattleShockDicePanel({ player, unit })) };
+    }
+
+    case 'DICE_OPEN_GENERIC': {
+      return {
+        ...state,
+        dicePanel: refineDicePanel(
+          openGenericDicePanel({
+            count: action.count || 1,
+            need: action.need || 4,
+            label: action.label || 'Roll',
+          }),
+        ),
+      };
+    }
+
+    case 'DICE_CLOSE':
+    case 'DICE_SET_MODIFIER':
+    case 'DICE_TOGGLE_DIE':
+    case 'DICE_SELECT_ALL':
+    case 'DICE_REROLL_SELECTED':
+    case 'DICE_REMOVE_SELECTED':
+    case 'DICE_REROLL_ALL':
+    case 'DICE_ADVANCE_STAGE':
+    case 'DICE_REROLL_LD':
+      return { ...state, dicePanel: dicePanelReducer(state.dicePanel, action) };
 
     case 'OPEN_SESSION_PANEL':
       return {
@@ -1154,11 +1274,31 @@ export function guideReducer(state, action) {
       let units = [...army.units];
       if (attachedUnitId) units = reorderForLeaderAttachment(units, leaderId, attachedUnitId);
 
-      const next = {
+      let next = {
         ...state,
         leaderAttachments: { ...(state.leaderAttachments || { player1: {}, player2: {} }), [player]: attachments },
         [player]: { ...state[player], army: { ...army, units } },
       };
+
+      // Attaching: drop standalone leader map entry so sync merges onto bodyguard only
+      if (attachedUnitId && next.battleMap?.unitsOnMap) {
+        const leaderKey = mapUnitKey(player, leaderId);
+        const bodyKey = mapUnitKey(player, attachedUnitId);
+        const unitsOnMap = { ...next.battleMap.unitsOnMap };
+        delete unitsOnMap[leaderKey];
+        next = {
+          ...next,
+          battleMap: {
+            ...next.battleMap,
+            unitsOnMap,
+            selectedUnitKey:
+              next.battleMap.selectedUnitKey === leaderKey ? bodyKey : next.battleMap.selectedUnitKey,
+            selectedModelId:
+              next.battleMap.selectedUnitKey === leaderKey ? null : next.battleMap.selectedModelId,
+          },
+        };
+      }
+
       // If the bodyguard is already on the map, add/remove attached leader models
       return syncBattleMapModels(next);
     }

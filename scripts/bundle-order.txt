@@ -1,7 +1,9 @@
 constants.js
 geometry.js
 los.js
+dice.js
 battleSim\battleMapState.js
+battleSim\attackSequence.js
 battleSim\layoutData\searchAndDestroy.js
 battleSim\layoutData\meatgrinder1.js
 battleSim\layoutData\unstoppableForce.js
@@ -23,6 +25,7 @@ guide\stratagemUi.js
 guide\helpGuideData.js
 guide\helpGuideUi.js
 guide\weaponUi.js
+guide\diceRollerUi.js
 guide\guideState.js
 battleSim\battleSession.js
 battleSim\battleSimRender.js
