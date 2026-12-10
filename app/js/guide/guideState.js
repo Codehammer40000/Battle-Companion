@@ -30,6 +30,11 @@ import {
 } from '../battleSim/layoutTransform.js';
 import { clearImportSession } from '../battleSim/layoutImport.js';
 import { computeLosFromCombat } from '../battleSim/battleLos.js';
+import {
+  createEmptySession,
+  generateRoomCode,
+  parseBattleSnapshot,
+} from '../battleSim/battleSession.js';
 
 const STORAGE_KEY = 'wh40k-battle-guide-v2';
 
@@ -70,6 +75,9 @@ export function createInitialGuideState() {
     viewMode: 'battleSim',
     battleMap: createEmptyBattleMap(),
     layoutImport: null,
+    session: createEmptySession(),
+    toast: null,
+    appEdition: 'pro-v1',
   };
 }
 
@@ -814,6 +822,216 @@ export function guideReducer(state, action) {
 
     case 'CLOSE_ARMY_RULES':
       return { ...state, armyRulesPanel: null };
+
+    case 'SHOW_TOAST': {
+      const message = String(action.message || '').trim();
+      if (!message) return state;
+      return {
+        ...state,
+        toast: {
+          id: `toast-${Date.now()}`,
+          message,
+          tone: action.tone === 'warn' || action.tone === 'good' ? action.tone : 'info',
+        },
+      };
+    }
+
+    case 'CLEAR_TOAST':
+      if (action.expectId && state.toast?.id && state.toast.id !== action.expectId) return state;
+      return { ...state, toast: null };
+
+    case 'OPEN_SESSION_PANEL':
+      return {
+        ...state,
+        session: { ...(state.session || createEmptySession()), panelOpen: true },
+        stratagemPanel: null,
+        armyRulesPanel: null,
+      };
+
+    case 'CLOSE_SESSION_PANEL':
+      return {
+        ...state,
+        session: { ...(state.session || createEmptySession()), panelOpen: false },
+      };
+
+    case 'HOST_SESSION': {
+      const code = generateRoomCode(6);
+      return {
+        ...state,
+        session: {
+          ...(state.session || createEmptySession()),
+          roomCode: code,
+          role: 'host',
+          panelOpen: true,
+          label: action.label || state.session?.label || '',
+        },
+        toast: {
+          id: `toast-${Date.now()}`,
+          message: `Hosting room ${code}. Export a snapshot for your opponent.`,
+          tone: 'good',
+        },
+      };
+    }
+
+    case 'JOIN_SESSION': {
+      const code = String(action.roomCode || '')
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, '')
+        .slice(0, 8);
+      if (code.length < 4) {
+        return {
+          ...state,
+          toast: {
+            id: `toast-${Date.now()}`,
+            message: 'Enter a valid room code (at least 4 characters).',
+            tone: 'warn',
+          },
+        };
+      }
+      return {
+        ...state,
+        session: {
+          ...(state.session || createEmptySession()),
+          roomCode: code,
+          role: 'guest',
+          panelOpen: true,
+          label: action.label || state.session?.label || '',
+        },
+        toast: {
+          id: `toast-${Date.now()}`,
+          message: `Joined room ${code}. Import the host snapshot to sync the table.`,
+          tone: 'good',
+        },
+      };
+    }
+
+    case 'LEAVE_SESSION':
+      return {
+        ...state,
+        session: createEmptySession(),
+        toast: {
+          id: `toast-${Date.now()}`,
+          message: 'Back to local table.',
+          tone: 'info',
+        },
+      };
+
+    case 'SET_SESSION_LABEL':
+      return {
+        ...state,
+        session: {
+          ...(state.session || createEmptySession()),
+          label: String(action.label || '').slice(0, 80),
+        },
+      };
+
+    case 'MARK_SESSION_EXPORT':
+      return {
+        ...state,
+        session: {
+          ...(state.session || createEmptySession()),
+          lastExportAt: new Date().toISOString(),
+        },
+      };
+
+    case 'IMPORT_BATTLE_SNAPSHOT': {
+      let snap;
+      try {
+        snap = parseBattleSnapshot(action.snapshot);
+      } catch (err) {
+        return {
+          ...state,
+          toast: {
+            id: `toast-${Date.now()}`,
+            message: err?.message || 'Could not import snapshot.',
+            tone: 'warn',
+          },
+        };
+      }
+      const base = createInitialGuideState();
+      const merged = {
+        ...base,
+        player1: {
+          ...base.player1,
+          ...snap.player1,
+          score: { ...base.player1.score, ...(snap.player1?.score || {}) },
+        },
+        player2: {
+          ...base.player2,
+          ...snap.player2,
+          score: { ...base.player2.score, ...(snap.player2?.score || {}) },
+        },
+        firstPlayer: snap.firstPlayer === 'player2' ? 'player2' : 'player1',
+        battleReady: {
+          player1: !!snap.battleReady?.player1,
+          player2: !!snap.battleReady?.player2,
+        },
+        stratagems: {
+          player1: normalizeStratagemDeck(snap.stratagems?.player1),
+          player2: normalizeStratagemDeck(snap.stratagems?.player2),
+        },
+        stratagemSpent: {
+          player1: snap.stratagemSpent?.player1 && typeof snap.stratagemSpent.player1 === 'object' ? snap.stratagemSpent.player1 : {},
+          player2: snap.stratagemSpent?.player2 && typeof snap.stratagemSpent.player2 === 'object' ? snap.stratagemSpent.player2 : {},
+        },
+        deadUnits: {
+          player1: Array.isArray(snap.deadUnits?.player1) ? snap.deadUnits.player1 : [],
+          player2: Array.isArray(snap.deadUnits?.player2) ? snap.deadUnits.player2 : [],
+        },
+        unitWounds: {
+          player1: snap.unitWounds?.player1 && typeof snap.unitWounds.player1 === 'object' ? snap.unitWounds.player1 : {},
+          player2: snap.unitWounds?.player2 && typeof snap.unitWounds.player2 === 'object' ? snap.unitWounds.player2 : {},
+        },
+        leaderAttachments: {
+          player1: snap.leaderAttachments?.player1 && typeof snap.leaderAttachments.player1 === 'object' ? snap.leaderAttachments.player1 : {},
+          player2: snap.leaderAttachments?.player2 && typeof snap.leaderAttachments.player2 === 'object' ? snap.leaderAttachments.player2 : {},
+        },
+        woundKilledUnits: {
+          player1: Array.isArray(snap.woundKilledUnits?.player1) ? snap.woundKilledUnits.player1 : [],
+          player2: Array.isArray(snap.woundKilledUnits?.player2) ? snap.woundKilledUnits.player2 : [],
+        },
+        battleShocked: {
+          player1: Array.isArray(snap.battleShocked?.player1) ? snap.battleShocked.player1 : [],
+          player2: Array.isArray(snap.battleShocked?.player2) ? snap.battleShocked.player2 : [],
+        },
+        roundSnapshots: snap.roundSnapshots && typeof snap.roundSnapshots === 'object' ? snap.roundSnapshots : {},
+        combat: snap.combat && typeof snap.combat === 'object' ? snap.combat : null,
+        stepIndex: typeof snap.stepIndex === 'number' ? snap.stepIndex : 0,
+        completedSteps: snap.completedSteps || {},
+        cpAwarded: snap.cpAwarded || {},
+        unitPhaseUsed: snap.unitPhaseUsed || {},
+        started: !!snap.started,
+        battleMap:
+          snap.battleMap && typeof snap.battleMap === 'object'
+            ? migrateBattleMapModelIds({
+                ...createEmptyBattleMap(),
+                ...snap.battleMap,
+                layoutId: getLayoutById(snap.battleMap.layoutId).id,
+              })
+            : createEmptyBattleMap(),
+        session: {
+          ...(state.session || createEmptySession()),
+          roomCode: snap.session?.roomCode || state.session?.roomCode || null,
+          role: state.session?.role === 'host' ? 'host' : snap.session?.role || state.session?.role || 'guest',
+          panelOpen: false,
+          label: snap.session?.label || state.session?.label || '',
+          lastImportAt: new Date().toISOString(),
+        },
+        toast: {
+          id: `toast-${Date.now()}`,
+          message: 'Table synced from snapshot.',
+          tone: 'good',
+        },
+      };
+      merged.player1.army = normalizeArmy(merged.player1.army);
+      merged.player2.army = normalizeArmy(merged.player2.army);
+      merged.flow = rebuildFlow(merged);
+      if (snap.currentStepId) {
+        const idx = merged.flow.findIndex((s) => s.id === snap.currentStepId);
+        if (idx >= 0) merged.stepIndex = idx;
+      }
+      return merged;
+    }
 
     case 'SPEND_STRATAGEM': {
       const { player, stratagemId } = action;
@@ -1678,6 +1896,17 @@ export function guideReducer(state, action) {
                   layoutId: getLayoutById(saved.battleMap.layoutId).id,
                 })
               : createEmptyBattleMap(),
+          session: {
+            ...createEmptySession(),
+            roomCode: saved.session?.roomCode || null,
+            role: ['solo', 'host', 'guest'].includes(saved.session?.role) ? saved.session.role : 'solo',
+            label: saved.session?.label || '',
+            panelOpen: false,
+            lastExportAt: saved.session?.lastExportAt || null,
+            lastImportAt: saved.session?.lastImportAt || null,
+          },
+          toast: null,
+          appEdition: 'pro-v1',
         };
         merged.player1.army = normalizeArmy(merged.player1.army);
         merged.player2.army = normalizeArmy(merged.player2.army);
@@ -1702,7 +1931,12 @@ export function guideReducer(state, action) {
           unitDetail: null,
           stratagemPanel: null,
           armyRulesPanel: null,
+          toast: null,
           helpGuide: { open: false, query: '', sectionId: null },
+          session: {
+            ...(state.session || createEmptySession()),
+            panelOpen: false,
+          },
           currentStepId: state.flow[state.stepIndex]?.id || null,
         };
         localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));

@@ -23,6 +23,7 @@ $required = @(
     'js\battleSim\battleMapState.js',
     'js\battleSim\layouts.js',
     'js\battleSim\mapView.js',
+    'js\battleSim\battleSession.js',
     'js\battleSim\battleSimRender.js'
 )
 
@@ -59,7 +60,7 @@ $html = @"
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Warhammer 40,000 - Battle Map</title>
+    <title>Warhammer 40,000 - Battle Map Pro Edition</title>
     <style>
 $css
     </style>

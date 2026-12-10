@@ -29,6 +29,8 @@ const PATCH_ACTIONS = new Set([
   'CLOSE_REMINDER',
   'SPEND_STRATAGEM',
   'UNSPEND_STRATAGEM',
+  'SHOW_TOAST',
+  'CLEAR_TOAST',
 ]);
 
 try {
@@ -65,7 +67,7 @@ try {
 
     state = guideReducer(state, action);
 
-    if (action.type !== 'RESTORE') {
+    if (action.type !== 'RESTORE' && action.type !== 'CLEAR_TOAST' && action.type !== 'SHOW_TOAST') {
       scheduleSave();
     }
 
@@ -85,6 +87,52 @@ try {
 
     renderGuide(root, state, dispatch);
   }
+
+  function isTypingTarget(el) {
+    if (!el) return false;
+    const tag = el.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (isTypingTarget(e.target)) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+    if (e.key === ']' || e.key === 'ArrowRight') {
+      if (!state.started) return;
+      e.preventDefault();
+      dispatch({ type: 'NEXT_STEP' });
+      return;
+    }
+    if (e.key === '[' || e.key === 'ArrowLeft') {
+      if (!state.started) return;
+      e.preventDefault();
+      dispatch({ type: 'PREV_STEP' });
+      return;
+    }
+    if (e.key === 's' || e.key === 'S') {
+      e.preventDefault();
+      flushSave();
+      dispatch({ type: 'SHOW_TOAST', message: 'Battle saved locally.', tone: 'good' });
+      return;
+    }
+    if (e.key === 't' || e.key === 'T') {
+      e.preventDefault();
+      dispatch({ type: state.session?.panelOpen ? 'CLOSE_SESSION_PANEL' : 'OPEN_SESSION_PANEL' });
+      return;
+    }
+    if (e.key === '1') {
+      e.preventDefault();
+      const btn = document.querySelector('[data-action="toggle-army-drawer"][data-player="player1"].army-drawer-toggle');
+      btn?.click();
+      return;
+    }
+    if (e.key === '2') {
+      e.preventDefault();
+      const btn = document.querySelector('[data-action="toggle-army-drawer"][data-player="player2"].army-drawer-toggle');
+      btn?.click();
+    }
+  });
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => renderGuide(document.getElementById('root'), state, dispatch));

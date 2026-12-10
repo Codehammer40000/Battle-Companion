@@ -42,6 +42,11 @@ import {
   migrateBattleMapModelIds,
 } from './battleMapState.js';
 import { renderMapSvg, clientToBoardInches, clientToSvgUser, getPixelsPerInch } from './mapView.js';
+import {
+  buildBattleSnapshot,
+  downloadSnapshotJson,
+  sessionStatusLabel,
+} from './battleSession.js';
 
 /** Which army drawers are open — survives remounts. */
 const openArmyDrawers = new Set();
@@ -222,6 +227,84 @@ function renderArmyRulesPanel(state) {
     </div>`;
 }
 
+function phaseHint(state) {
+  const step = getCurrentStep(state);
+  if (!state.started) return 'Load both armies, choose first turn, then Begin Battle.';
+  if (!step) return '';
+  if (step.section === 'setup') {
+    if (step.id === 'setup-deploy') return 'Open army drawers · Deploy units into zones · Drag to place.';
+    if (step.id === 'setup-begin') return 'Advance to start Battle Round 1.';
+    return step.detail || 'Complete setup, then continue.';
+  }
+  if (step.phase === 'shooting') return 'Click your unit (attacker) · Click enemy (target) · Check LoS & weapons.';
+  if (step.phase === 'fight') return 'Select fighters · Resolve attacks on the table · Track wounds here.';
+  if (step.phase === 'movement') return 'Select a unit · Drag models · Use move rings as a guide.';
+  if (step.phase === 'charge') return 'Declare charges · Move chargers on the map.';
+  if (step.phase === 'command') return 'Both sides gain Core CP · Resolve battle-shock & command abilities.';
+  return step.detail || '';
+}
+
+function renderToast(state) {
+  const t = state.toast;
+  if (!t?.message) return '';
+  return `
+    <div class="pro-toast tone-${esc(t.tone || 'info')}" data-toast-id="${esc(t.id)}" role="status">
+      <span>${esc(t.message)}</span>
+      <button type="button" class="ui-icon-btn" data-action="clear-toast" aria-label="Dismiss">×</button>
+    </div>`;
+}
+
+function renderSessionPanel(state) {
+  const session = state.session;
+  if (!session?.panelOpen) return '';
+  const status = sessionStatusLabel(session);
+  return `
+    <div class="session-panel-backdrop" data-action="close-session-panel">
+      <div class="session-panel" role="dialog" aria-modal="true" aria-labelledby="session-panel-title">
+        <div class="session-panel-header">
+          <div>
+            <h2 id="session-panel-title">Shared Table</h2>
+            <p class="session-panel-meta">${esc(status)} · Pro Edition sync by snapshot</p>
+          </div>
+          <button type="button" class="unit-modal-close" data-action="close-session-panel" aria-label="Close">×</button>
+        </div>
+        <div class="session-panel-body">
+          <p class="session-help">
+            Host a room, export a battle snapshot, and send it to your opponent. They join with the room code and import to sync the table. Live peer sync can plug into this same session model later.
+          </p>
+          <label class="session-field">
+            <span>Table name</span>
+            <input type="text" data-session-label value="${esc(session.label || '')}" placeholder="Friday night 2k" maxlength="80" />
+          </label>
+          <div class="session-actions">
+            <button type="button" class="ui-btn ui-btn-primary" data-action="host-session">Host room</button>
+            <div class="session-join-row">
+              <input type="text" data-session-join-code placeholder="Room code" maxlength="8" value="${esc(session.role === 'guest' ? session.roomCode || '' : '')}" />
+              <button type="button" class="ui-btn ui-btn-ghost" data-action="join-session">Join</button>
+            </div>
+          </div>
+          ${
+            session.roomCode
+              ? `<div class="session-room-card">
+            <span class="session-room-label">Room</span>
+            <strong class="session-room-code" data-session-room-code>${esc(session.roomCode)}</strong>
+            <button type="button" class="ui-btn ui-btn-tiny ui-btn-ghost" data-action="copy-room-code">Copy code</button>
+          </div>`
+              : ''
+          }
+          <div class="session-sync-row">
+            <button type="button" class="ui-btn ui-btn-ghost" data-action="export-snapshot">Export snapshot</button>
+            <label class="ui-btn ui-btn-ghost file-btn">
+              Import snapshot
+              <input type="file" accept=".json,application/json" data-action="import-snapshot" hidden />
+            </label>
+            ${session.role !== 'solo' ? `<button type="button" class="ui-btn ui-btn-danger ui-btn-tiny" data-action="leave-session">Leave room</button>` : ''}
+          </div>
+        </div>
+      </div>
+    </div>`;
+}
+
 function renderSimChrome(state) {
   const p1 = state.player1;
   const p2 = state.player2;
@@ -231,10 +314,28 @@ function renderSimChrome(state) {
     : p1.army && p2.army
       ? 'Choose who goes first'
       : 'Load armies to begin';
-  const phaseLabel = state.started ? step?.label || '' : '';
+  const phaseLabel = state.started ? step?.label || '' : 'Pregame';
+  const hint = phaseHint(state);
+  const session = state.session || {};
 
   return `
-    <header class="sim-chrome">
+    <header class="sim-chrome pro-chrome">
+      <div class="pro-chrome-top">
+        <div class="pro-brand-block">
+          <div class="sim-brand">Battle Map</div>
+          <span class="pro-edition-badge">Pro Edition V1.0</span>
+        </div>
+        <div class="pro-session-chip" title="Shared table session">
+          <span class="pro-session-dot role-${esc(session.role || 'solo')}"></span>
+          <span>${esc(sessionStatusLabel(session))}</span>
+        </div>
+        <div class="sim-chrome-tools">
+          <button type="button" class="ui-btn ui-btn-ghost ${session.panelOpen ? 'is-active' : ''}" data-action="toggle-session-panel" title="Shared table (T)">Table</button>
+          ${renderHelpQuestionBtn('help-q-btn-chrome')}
+          <button type="button" class="ui-btn ui-btn-ghost" data-action="save-game" title="Save locally (S)">Save</button>
+          <button type="button" class="ui-btn ui-btn-danger" data-action="reset-game">Reset</button>
+        </div>
+      </div>
       <div class="sim-chrome-scores">
         <div class="score-player score-left">
           <div class="score-player-name">${esc(p1.army?.name || p1.name)}${renderFirstTurnBadge(state, 'player1')}</div>
@@ -255,16 +356,15 @@ function renderSimChrome(state) {
           </div>
         </div>
         <div class="score-center">
-          <div class="sim-brand">Battle Map</div>
           <div class="turn-display">${esc(turnLabel)}</div>
           ${
             state.started
               ? `<div class="sim-step-nav">
-            <button type="button" class="ui-icon-btn" data-action="prev-step" ${state.stepIndex === 0 ? 'disabled' : ''} aria-label="Previous step">←</button>
+            <button type="button" class="ui-icon-btn" data-action="prev-step" ${state.stepIndex === 0 ? 'disabled' : ''} aria-label="Previous step" title="Previous phase ([)">←</button>
             <span class="step-counter" title="${esc(phaseLabel)}">${esc(phaseLabel)}</span>
-            <button type="button" class="ui-icon-btn" data-action="next-step" ${state.stepIndex >= state.flow.length - 1 ? 'disabled' : ''} aria-label="Next step">→</button>
+            <button type="button" class="ui-icon-btn" data-action="next-step" ${state.stepIndex >= state.flow.length - 1 ? 'disabled' : ''} aria-label="Next step" title="Next phase (])">→</button>
           </div>`
-              : ''
+              : `<div class="pro-phase-idle">${esc(phaseLabel)}</div>`
           }
         </div>
         <div class="score-player score-right">
@@ -286,10 +386,10 @@ function renderSimChrome(state) {
           </div>
         </div>
       </div>
-      <div class="sim-chrome-tools">
-        ${renderHelpQuestionBtn('help-q-btn-chrome')}
-        <button type="button" class="ui-btn ui-btn-ghost" data-action="save-game">Save</button>
-        <button type="button" class="ui-btn ui-btn-danger" data-action="reset-game">Reset</button>
+      <div class="pro-context-bar">
+        <span class="pro-context-label">Now</span>
+        <span class="pro-context-hint">${esc(hint)}</span>
+        <span class="pro-hotkeys" title="Keyboard">[ ] phase · 1/2 armies · S save · T table</span>
       </div>
     </header>`;
 }
@@ -924,6 +1024,10 @@ export function patchSimChrome(root, state, dispatch, action) {
     patchStratagemPanel(root, state, dispatch);
     return true;
   }
+  if (type === 'SHOW_TOAST' || type === 'CLEAR_TOAST') {
+    patchToast(root, state, dispatch);
+    return true;
+  }
   return false;
 }
 
@@ -948,7 +1052,7 @@ export function renderBattleSim(root, state, dispatch) {
     ${renderMapDatasheetDock(state)}`;
 
   root.innerHTML = `
-    <div class="guide-app battle-sim-app">
+    <div class="guide-app battle-sim-app pro-edition">
       ${renderSimChrome(state)}
       <main class="battle-sim-stage">
         <div class="battle-sim-center">
@@ -962,16 +1066,57 @@ export function renderBattleSim(root, state, dispatch) {
           ${renderSimPregame(state)}
         </div>
       </main>
+      ${renderToast(state)}
       ${renderReminderPopup(state)}
       ${renderKeywordRulePopover(state)}
       ${renderLayoutImportDialog(state)}
       ${renderStratagemPanel(state)}
       ${renderArmyRulesPanel(state)}
+      ${renderSessionPanel(state)}
       ${renderHelpGuidePanel(state)}
     </div>`;
 
   bindBattleSimEvents(root, state, dispatch);
   rebuildModelElementIndex(root.querySelector('.battle-map-svg'));
+  scheduleToastClear(dispatch, state.toast);
+}
+
+let toastClearTimer = null;
+let toastClearId = null;
+function scheduleToastClear(dispatch, toast) {
+  if (!toast?.id) {
+    if (toastClearTimer) {
+      clearTimeout(toastClearTimer);
+      toastClearTimer = null;
+      toastClearId = null;
+    }
+    return;
+  }
+  if (toastClearId === toast.id) return;
+  if (toastClearTimer) clearTimeout(toastClearTimer);
+  toastClearId = toast.id;
+  toastClearTimer = setTimeout(() => {
+    toastClearTimer = null;
+    const id = toastClearId;
+    toastClearId = null;
+    dispatch({ type: 'CLEAR_TOAST', expectId: id });
+  }, 4200);
+}
+
+function patchToast(root, state, dispatch) {
+  const existing = root.querySelector('.pro-toast');
+  const html = renderToast(state);
+  if (!html) {
+    existing?.remove();
+    scheduleToastClear(dispatch, null);
+    return;
+  }
+  if (existing) existing.outerHTML = html;
+  else root.querySelector('.guide-app')?.insertAdjacentHTML('beforeend', html);
+  root.querySelector('[data-action="clear-toast"]')?.addEventListener('click', () =>
+    dispatch({ type: 'CLEAR_TOAST' }),
+  );
+  scheduleToastClear(dispatch, state.toast);
 }
 
 function bindBattleSimEvents(root, state, dispatch) {
@@ -991,7 +1136,10 @@ function bindBattleSimEvents(root, state, dispatch) {
     if (prev?.section === 'setup' && prev.id !== 'setup-begin') openBothArmyDrawers();
     dispatch({ type: 'PREV_STEP' });
   });
-  root.querySelector('[data-action="save-game"]')?.addEventListener('click', () => dispatch({ type: 'SAVE' }));
+  root.querySelector('[data-action="save-game"]')?.addEventListener('click', () => {
+    dispatch({ type: 'SAVE' });
+    dispatch({ type: 'SHOW_TOAST', message: 'Battle saved locally.', tone: 'good' });
+  });
   root.querySelector('[data-action="reset-game"]')?.addEventListener('click', () => {
     if (confirm('Reset the battle? Armies and scores will be cleared.')) dispatch({ type: 'RESET_GAME' });
   });
@@ -1096,6 +1244,77 @@ function bindBattleSimEvents(root, state, dispatch) {
     });
   });
   root.querySelector('.army-rules-panel')?.addEventListener('click', (e) => e.stopPropagation());
+
+  root.querySelector('[data-action="clear-toast"]')?.addEventListener('click', () =>
+    dispatch({ type: 'CLEAR_TOAST' }),
+  );
+
+  root.querySelector('[data-action="toggle-session-panel"]')?.addEventListener('click', () =>
+    dispatch({ type: state.session?.panelOpen ? 'CLOSE_SESSION_PANEL' : 'OPEN_SESSION_PANEL' }),
+  );
+  root.querySelectorAll('[data-action="close-session-panel"]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      if (el.classList.contains('session-panel-backdrop') && e.target !== el) return;
+      dispatch({ type: 'CLOSE_SESSION_PANEL' });
+    });
+  });
+  root.querySelector('.session-panel')?.addEventListener('click', (e) => e.stopPropagation());
+
+  root.querySelector('[data-action="host-session"]')?.addEventListener('click', () => {
+    const label = root.querySelector('[data-session-label]')?.value || '';
+    dispatch({ type: 'SET_SESSION_LABEL', label });
+    dispatch({ type: 'HOST_SESSION', label });
+  });
+  root.querySelector('[data-action="join-session"]')?.addEventListener('click', () => {
+    const label = root.querySelector('[data-session-label]')?.value || '';
+    const roomCode = root.querySelector('[data-session-join-code]')?.value || '';
+    dispatch({ type: 'SET_SESSION_LABEL', label });
+    dispatch({ type: 'JOIN_SESSION', roomCode, label });
+  });
+  root.querySelector('[data-action="leave-session"]')?.addEventListener('click', () =>
+    dispatch({ type: 'LEAVE_SESSION' }),
+  );
+  root.querySelector('[data-action="copy-room-code"]')?.addEventListener('click', async () => {
+    const code = state.session?.roomCode;
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      dispatch({ type: 'SHOW_TOAST', message: `Room code ${code} copied.`, tone: 'good' });
+    } catch (_) {
+      dispatch({ type: 'SHOW_TOAST', message: `Room code: ${code}`, tone: 'info' });
+    }
+  });
+  root.querySelector('[data-action="export-snapshot"]')?.addEventListener('click', () => {
+    try {
+      const snap = buildBattleSnapshot(state);
+      downloadSnapshotJson(snap);
+      dispatch({ type: 'MARK_SESSION_EXPORT' });
+      dispatch({ type: 'SHOW_TOAST', message: 'Snapshot exported. Send the file to your opponent.', tone: 'good' });
+    } catch (err) {
+      dispatch({ type: 'SHOW_TOAST', message: err?.message || 'Export failed.', tone: 'warn' });
+    }
+  });
+  root.querySelector('input[data-action="import-snapshot"]')?.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        dispatch({ type: 'IMPORT_BATTLE_SNAPSHOT', snapshot: String(reader.result || '') });
+      } catch (err) {
+        dispatch({ type: 'SHOW_TOAST', message: err?.message || 'Import failed.', tone: 'warn' });
+      }
+      e.target.value = '';
+    };
+    reader.onerror = () => {
+      dispatch({ type: 'SHOW_TOAST', message: 'Could not read that file.', tone: 'warn' });
+      e.target.value = '';
+    };
+    reader.readAsText(file);
+  });
+  root.querySelector('[data-session-label]')?.addEventListener('change', (e) => {
+    dispatch({ type: 'SET_SESSION_LABEL', label: e.target.value || '' });
+  });
 
   root.querySelectorAll('[data-action="map-deploy-unit"]').forEach((btn) => {
     btn.addEventListener('click', () =>

@@ -263,39 +263,52 @@ export function renderMapSvg(state, options = {}) {
   const selectedEntry = state.battleMap?.selectedUnitKey
     ? state.battleMap?.unitsOnMap?.[state.battleMap.selectedUnitKey]
     : null;
+  const selectedUnitName = (() => {
+    if (!selectedEntry) return '';
+    const army = state[selectedEntry.player]?.army;
+    const unit = army?.units?.find((u) => u.id === selectedEntry.unitId);
+    return unit?.name || 'Unit';
+  })();
   const orient = state.battleMap?.layoutTransform?.ops?.length
     ? `<span class="battle-map-orient-badge" title="Layout orientation applied">Oriented</span>`
     : '';
 
   return `
     <div class="battle-map-viewport" data-map-viewport="1">
-      <div class="battle-map-toolbar">
-        <div class="battle-map-toolbar-primary">
-          <label class="battle-map-layout-label">Layout
-            <select data-action="set-map-layout">
+      <div class="battle-map-toolbar pro-map-rail">
+        <div class="pro-map-rail-group" data-rail="layout">
+          <span class="pro-map-rail-label">Mission</span>
+          <label class="battle-map-layout-label">
+            <select data-action="set-map-layout" aria-label="Battle layout">
               ${(options.layouts || []).map((l) => `<option value="${esc(l.id)}" ${l.id === (state.battleMap?.layoutId || layout.id) ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}
               <option value="__add_new__">Add new…</option>
             </select>
           </label>
+          ${orient}
+        </div>
+        <div class="pro-map-rail-group" data-rail="view">
+          <span class="pro-map-rail-label">View</span>
           <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="map-zoom" data-delta="0.15" title="Zoom in">+</button>
           <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="map-zoom" data-delta="-0.15" title="Zoom out">−</button>
-          <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="map-reset-camera">Reset view</button>
-          ${orient}
+          <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="map-reset-camera" title="Reset camera">Reset</button>
+        </div>
+        <div class="pro-map-rail-group" data-rail="tools">
+          <span class="pro-map-rail-label">Tools</span>
+          <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="map-flip-horizontal" title="Mirror layout left/right">Flip</button>
+          <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="map-rotate-90" title="Rotate layout 90° clockwise">Rotate</button>
+          <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="map-reset-orientation" title="Reset flip/rotate" ${state.battleMap?.layoutTransform?.ops?.length ? '' : 'disabled'}>Orient</button>
+          <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="add-special-marker" title="Place a special marker">Marker</button>
           ${
             selectedSpecial
-              ? `<button type="button" class="ui-btn ui-btn-danger ui-btn-tiny remove-special-btn" data-action="remove-special-marker" data-special-id="${esc(selectedSpecial.id)}">Remove marker</button>`
+              ? `<button type="button" class="ui-btn ui-btn-danger ui-btn-tiny remove-special-btn" data-action="remove-special-marker" data-special-id="${esc(selectedSpecial.id)}">Remove</button>`
+              : ''
+          }
+          ${
+            selectedUnitName
+              ? `<span class="pro-map-selection" title="Selected unit on map">${esc(selectedUnitName)} selected</span>`
               : ''
           }
         </div>
-        <details class="battle-map-more">
-          <summary class="ui-btn ui-btn-ghost ui-btn-tiny">More</summary>
-          <div class="battle-map-more-menu">
-            <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="map-flip-horizontal" title="Mirror layout left/right">Flip</button>
-            <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="map-rotate-90" title="Rotate layout 90° clockwise">Rotate 90°</button>
-            <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="map-reset-orientation" title="Reset flip/rotate" ${state.battleMap?.layoutTransform?.ops?.length ? '' : 'disabled'}>Reset orient</button>
-            <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="add-special-marker">Add marker</button>
-          </div>
-        </details>
       </div>
       ${options.reminderHtml || ''}
       <div class="battle-map-body">
