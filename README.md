@@ -1,56 +1,38 @@
-# Warhammer 40,000 — Battle Guide v1.0
+# Battle Companion 2.0 • local beta
 
-A **tabletop companion** to keep open while playing Warhammer 40,000 in real life. Walks both players through every phase and step from the Core Rules, with army-specific ability reminders pulled from roster files.
+A two-player tabletop companion for one screen. Download **play.html** from the development branch and open it in a desktop browser. The file contains the board and scripts. Keep the same file location and browser for local saves.
 
-## Play locally (no Node.js, no server)
+## Start a match
 
-Double-click **`launch-offline.bat`** to play.
+1. Load each player's New Recruit JSON. Check the totals, attached leaders and any limit warning. Reimport older rosters to get updated per-unit costs.
+2. Select **Layout**. Choose a built-in board or import a saved Rapid Ingress page with its terrain-data file. The blank board has no objectives.
+3. Open **Mission**. Add primary rules and enter one secondary card per line per side. Choose fixed or shuffled tactical. Draw and discard manually. Close with **Done** to commit. Both hands are visible. The official mission deck is not included.
+4. Choose first player, begin and deploy. Staged models start outside the board. Drag one model, right-drag its group or switch the drag mode. Select a rectangular vehicle and click **Est. hull** to enter measured inches. Dimensions apply to the current placement.
+5. Use **Rules** for reminders, **OC** for terrain objective totals, **Synapse** for source ranges and **Focus** to hide panels. Use the score controls after checking mission timing. Ready adds 10 separately from primary.
+6. Select a shooter, profile and target. Review possible firers, range and line of sight before rolling. Confirm an exception only when appropriate. The mission log records overrides and resource changes. Use open dice for manual rulings.
 
-1. **Load Player 1 army** — upload a `.json` roster export (BattleScribe / New Recruit format)
-2. **Load Player 2 army** — same format for your opponent
-3. Click **Begin Battle Guide**
-4. Click **Next Step** as you play through setup, deployment, and all 5 battle rounds
-5. Use the **scoreboard** toggles to track CP, Secondary VP, Primary VP, and Total
-6. **Click any unit** in the army panel for full stats, abilities, and weapon tables
+## Recovery
 
-## Features
+Use **Save** and periodically export from **Table**, especially before switching computers. Snapshots carry the selected custom board, score history, active dice and deck order. Room labels are for manual file exchange. There is no live networking. Avoid simultaneous edits in multiple tabs. Undo covers recent tracked actions in memory, including moves, scoring, mission edits and phase changes. It is not a replay of every die or UI click.
 
-- **Full phase checklist** — Setup, Battle Rounds 1–5, every Command / Movement / Shooting / Charge / Fight sub-step
-- **Turn display** — e.g. "Battle Round 2 — Vulkan's Zeal Incursion's Turn"
-- **Army ability injection** — timed rules appear in the correct step
-- **Unit details** — M, T, Sv, W, LD, OC, InSv, FNP on army cards; full modal with weapons tables
-- **Scoreboard** — CP · Secondary · Primary · Total
-- **Auto-save** — progress saved in browser localStorage
+## Rules coverage
 
-## Army file format
+This is a play aid. Check these cases at the table.
 
-Upload standard roster JSON exports (BattleScribe / New Recruit), e.g. `Vulkan's Zeal Incursion.json`.
-
-## Project layout
-
-```
-app/                 Source + runnable guide (after build)
-launch-offline.bat   Start here (local, offline)
-build.bat            Rebuild bundle + play.html
-deploy/              Web hosting setup (GitHub Pages)
-.github/workflows/   Auto-deploy on push to main
-```
-
-## Web version (GitHub Pages)
-
-**No Git install?** See **[deploy/BROWSER-UPLOAD.md](deploy/BROWSER-UPLOAD.md)** — build, zip, and upload from your browser (Netlify Drop or GitHub web UI).
-
-With Git installed, see **[deploy/GITHUB.md](deploy/GITHUB.md)** for push-to-deploy.
+- Movement warnings cover individual drag distance and end-of-phase horizontal coherency. Players resolve path length across drags, overlap, elevation, deployment restrictions and special moves.
+- Range and sight are 2D estimates. Verify actual weapon bearers, intervening models, Hidden, cover, engagement, terrain height and any exceptions. Range circles are guides for non-round bases.
+- The damage helper uses smaller wound pools first for mixed units. Resolve different save profiles, allocation choices and unusual effects manually. Synapse checks use deployed sources on the map.
+- OC uses base stats and tracked shock. Confirm secured control, modifiers, pack limits and card timing. The stratagem tracker scopes ordinary use to a phase. Check target restrictions and special use limits manually.
 
 ## Develop
 
-```powershell
-# Rebuild after editing app/js/ or app/css/
-build.bat
+Source lives in app/js and app/css. The src tree is legacy. The Windows build runs build.bat. GitHub Pages builds from main with scripts/build.ps1. The portable preview and tests require Node 20+ and no npm packages.
+
+```sh
+node scripts/test-table.mjs
+node scripts/build-offline.mjs
 ```
 
-No Node.js required for the Battle Guide. The `src/` Vite/React tree is legacy and not used by the guide.
-
-## License
+The portable build creates dist/index.html and app/play.html. Copy dist/index.html to both root HTML files for a repository preview. Test the served bundle as well as the modules.
 
 Fan project. Warhammer 40,000 © Games Workshop Ltd.

@@ -155,6 +155,16 @@ export function buildGroupWoundBuckets(damageTargets) {
       t.woundCapacity != null
         ? Math.max(0, Number(t.woundCapacity) - (Number(t.woundsTaken) || 0))
         : wpm * 40;
+    const pools = (t.composition || []).flatMap(c => Array(c.count).fill(c.wounds)).sort((a,b)=>a-b);
+    if (pools.length && pools.reduce((a,b)=>a+b,0) === t.woundCapacity) {
+      let taken = t.woundsTaken || 0;
+      for (const capacity of pools) {
+        const wounds = capacity - Math.min(capacity,taken);
+        taken = Math.max(0,taken-capacity);
+        if (wounds) models.push({unitId:t.unitId, name:t.name, wounds});
+      }
+      continue;
+    }
     while (remaining > 0) {
       const w = Math.min(wpm, remaining);
       models.push({ unitId: t.unitId, name: t.name || t.unitId, wounds: w });
@@ -413,11 +423,10 @@ function startHitStage(context, attackCountOverride = null) {
   });
 }
 
-export function openBattleShockDicePanel({ player, unit, need }) {
+export function openBattleShockDicePanel({ player, unit, need, count = 2 }) {
   const ldNeed = need || parseSkillValue(unit?.stats?.LD) || 7;
-  const a = rollD6();
-  const b = rollD6();
-  const total = a + b;
+  const rolls = Array.from({length: count}, () => rollD6());
+  const total = rolls.reduce((n,v)=>n+v,0);
   const success = total >= ldNeed;
   return refineDicePanel({
     open: true,
@@ -428,14 +437,14 @@ export function openBattleShockDicePanel({ player, unit, need }) {
       player,
       unitId: unit?.id,
       unitName: unit?.name || 'Unit',
-      need: ldNeed,
+      need: ldNeed, count,
     },
-    pool: [createDie(a), createDie(b)],
+    pool: rolls.map(n=>createDie(n)),
     pos: { x: 24, y: 120 },
     summary: { total, success, need: ldNeed },
     log: [
-      `Battle-shock test for ${unit?.name || 'unit'}: need ${ldNeed}+ on 2D6.`,
-      `Rolled ${a}+${b}=${total} → ${success ? 'PASSED' : 'FAILED'}.`,
+      `Battle-shock test for ${unit?.name || 'unit'}: need ${ldNeed}+ on ${count}D6${count===3?" (Synapse)":""}.`,
+      `Rolled ${rolls.join('+')}=${total} → ${success ? 'PASSED' : 'FAILED'}.`,
     ],
   });
 }
@@ -1156,16 +1165,15 @@ export function dicePanelReducer(panel, action) {
 
     case 'DICE_REROLL_LD': {
       if (panel.mode !== 'battleshock') return panel;
-      const a = rollD6();
-      const b = rollD6();
-      const total = a + b;
+      const rolls = Array.from({length: panel.context.count || 2}, () => rollD6());
+      const total = rolls.reduce((n,v)=>n+v,0);
       const need = panel.context.need;
       const success = total >= need;
       return withAnnotated({
         ...panel,
-        pool: [createDie(a), createDie(b)],
+        pool: rolls.map(n=>createDie(n)),
         summary: { total, success, need },
-        log: [...(panel.log || []), `Rerolled LD: ${a}+${b}=${total} → ${success ? 'PASSED' : 'FAILED'}.`],
+        log: [...(panel.log || []), `Rerolled LD: ${rolls.join('+')}=${total} → ${success ? 'PASSED' : 'FAILED'}.`],
       });
     }
 

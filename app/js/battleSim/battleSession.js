@@ -36,7 +36,11 @@ export function generateRoomCode(length = 6) {
 export function buildBattleSnapshot(state) {
   return {
     format: 'wh40k-battle-map-snapshot',
-    version: 1,
+    version: 2,
+    phaseKey: state.flow?.[state.stepIndex]?.instance,
+    dicePanel: state.dicePanel,
+    mission: state.mission,
+    history: state.history,
     exportedAt: new Date().toISOString(),
     session: {
       roomCode: state.session?.roomCode || null,

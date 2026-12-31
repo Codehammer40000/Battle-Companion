@@ -87,7 +87,14 @@ function sampleRotatedRect(model, n = 24) {
   return pts;
 }
 
-function sampleModelPerimeter(model, n = 28) {
+export function sampleModelPerimeter(model, n = 28) {
+  if (model?.shape === 'oval') {
+    const a = model.rotation * Math.PI/180;
+    return sampleCircle(0,0,1,n).map(({x,y}) => ({
+      x:model.x+(x*model.widthIn*Math.cos(a)-y*model.lengthIn*Math.sin(a))/2,
+      y:model.y+(x*model.widthIn*Math.sin(a)+y*model.lengthIn*Math.cos(a))/2
+    }));
+  }
   if (model?.shape === 'rect' && model.widthIn > 0 && model.lengthIn > 0) {
     return sampleRotatedRect(model, n);
   }
@@ -95,7 +102,7 @@ function sampleModelPerimeter(model, n = 28) {
 }
 
 function edgePointOnModel(model, toward) {
-  if (model?.shape === 'rect' && model.widthIn > 0 && model.lengthIn > 0) {
+  if (['rect','oval'].includes(model?.shape) && model.widthIn > 0 && model.lengthIn > 0) {
     const hw = model.widthIn / 2;
     const hl = model.lengthIn / 2;
     const rot = ((Number(model.rotation) || 0) * Math.PI) / 180;
@@ -107,7 +114,7 @@ function edgePointOnModel(model, toward) {
     const ly = -dx * sin + dy * cos;
     const sx = Math.abs(lx) > 1e-9 ? hw / Math.abs(lx) : Infinity;
     const sy = Math.abs(ly) > 1e-9 ? hl / Math.abs(ly) : Infinity;
-    const s = Math.min(sx, sy);
+    const s = model.shape === 'oval' ? 1 / Math.hypot(lx/hw,ly/hl) : Math.min(sx, sy);
     if (!Number.isFinite(s) || s <= 0) return { x: model.x, y: model.y };
     const elx = lx * s;
     const ely = ly * s;
@@ -252,7 +259,7 @@ function layoutLosCacheKey(layout, battleMap) {
 
 function getLosLayoutContext(layout, battleMap) {
   const key = layoutLosCacheKey(layout, battleMap);
-  if (losLayoutCache.key === key && losLayoutCache.ctx) return losLayoutCache.ctx;
+  if (!layout.custom && losLayoutCache.key === key && losLayoutCache.ctx) return losLayoutCache.ctx;
   const features = layout?.terrainFeatures || [];
   const areas = layout?.terrainAreas || [];
   const ctx = {
@@ -262,7 +269,7 @@ function getLosLayoutContext(layout, battleMap) {
     areaGroups: buildMergedCentreAreaGroups(areas),
     solidAreas: areas.filter((a) => areaIsSolidBuilding(a, features)),
   };
-  losLayoutCache = { key, ctx };
+  if (!layout.custom) losLayoutCache = { key, ctx };
   return ctx;
 }
 

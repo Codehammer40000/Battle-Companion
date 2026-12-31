@@ -56,6 +56,7 @@ export function getLayoutById(id) {
 
 /** Base layout + current flip/rotate orientation for map display & LoS. */
 export function getActiveBattleLayout(battleMap) {
-  const base = getLayoutById(battleMap?.layoutId || 'blank');
+  const base = battleMap?.embedded?.id && battleMap.embedded.id === battleMap.layoutId
+    ? battleMap.embedded : getLayoutById(battleMap?.layoutId || 'blank');
   return applyLayoutTransform(base, battleMap?.layoutTransform || identityLayoutTransform());
 }

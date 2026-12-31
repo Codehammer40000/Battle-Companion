@@ -1,3 +1,4 @@
+import { checkAttack, inSynapse } from '../battleSim/checks.js';
 import { buildFullGuideFlow } from './phaseFlow.js';
 import {
   parseRosterJson,
@@ -48,6 +49,27 @@ import {
   refineDicePanel,
 } from '../battleSim/attackSequence.js';
 
+function recoverPosition(flow, data) {
+  const i = data.stepIndex;
+  const exact = flow.findIndex(s => s.instance && s.instance === data.phaseKey);
+  if (exact >= 0) return exact;
+  if (Number.isInteger(i) && flow[i] && (!data.currentStepId || flow[i].id === data.currentStepId)) return i;
+  const matches = flow.filter(s => s.id === data.currentStepId);
+  if (matches.length === 1) return flow.indexOf(matches[0]);
+  if (data.started && data.currentStepId) throw Error('Ambiguous phase. Check the saved round before importing.');
+  return 0;
+}
+
+function recoverBoard(map) {
+  const board = migrateBattleMapModelIds({ ...createEmptyBattleMap(), ...map });
+  const layout = board.embedded?.id === board.layoutId ? board.embedded : getLayoutById(board.layoutId);
+  if (!layout || layout.id !== board.layoutId || !Array.isArray(layout.terrainAreas) ||
+      !Array.isArray(layout.terrainFeatures) || !(layout.width > 0 && layout.height > 0)) {
+    throw Error('Missing or invalid layout. Import the original layout first.');
+  }
+  return { ...board, embedded: layout.custom ? layout : null };
+}
+
 const STORAGE_KEY = 'wh40k-battle-guide-v2';
 
 function emptyScore() {
@@ -55,7 +77,7 @@ function emptyScore() {
 }
 
 function totalScore(s) {
-  return s.secondary + s.primary;
+  return s.secondary + s.primary + (s.ready || 0);
 }
 
 export function createInitialGuideState() {
@@ -386,9 +408,9 @@ function clearChargeFlagsIfNeeded(state, fromIndex, toIndex) {
 }
 
 function preserveStepIndex(state, flow) {
-  const currentId = state.flow[state.stepIndex]?.id;
+  const currentId = state.flow[state.stepIndex]?.instance;
   if (!currentId) return state.stepIndex;
-  const idx = flow.findIndex((s) => s.id === currentId);
+  const idx = flow.findIndex((s) => s.instance === currentId);
   return idx >= 0 ? idx : state.stepIndex;
 }
 
@@ -671,7 +693,7 @@ function clearPlayerArmyExtras(state, playerKey) {
   const battleShocked = { ...(state.battleShocked || { player1: [], player2: [] }), [playerKey]: [] };
   let score = state[playerKey].score;
   if (state.battleReady?.[playerKey]) {
-    score = { ...score, primary: Math.max(0, score.primary - 10) };
+    score = { ...score, ready: 0 };
   }
   return { battleReady, deadUnits, unitWounds, leaderAttachments, woundKilledUnits, battleShocked, score };
 }
@@ -761,6 +783,8 @@ export function guideReducer(state, action) {
       return { ...next, flow, stepIndex: preserveStepIndex(state, flow), cpAwarded: {} };
     }
 
+    case 'SET_MISSION':
+      return { ...state, mission: action.mission };
     case 'START_GAME': {
       const flow = rebuildFlow(state);
       let next = {
@@ -779,7 +803,7 @@ export function guideReducer(state, action) {
 
     case 'NEXT_STEP': {
       const step = state.flow[state.stepIndex];
-      const completed = { ...state.completedSteps, [step?.id]: true };
+      const completed = { ...state.completedSteps, [step?.instance || step?.id]: true };
       const nextIndex = Math.min(state.stepIndex + 1, state.flow.length - 1);
       const roundSnapshots = navigateSteps(state, nextIndex, state.stepIndex);
       let next = clearMapLos({
@@ -838,8 +862,7 @@ export function guideReducer(state, action) {
       const wasReady = !!state.battleReady?.[player];
       const nextReady = !wasReady;
       const score = { ...state[player].score };
-      if (nextReady) score.primary += 10;
-      else score.primary = Math.max(0, score.primary - 10);
+      score.ready = nextReady ? 10 : 0;
       return {
         ...state,
         battleReady: { ...(state.battleReady || { player1: false, player2: false }), [player]: nextReady },
@@ -944,6 +967,9 @@ export function guideReducer(state, action) {
 
       // All weapons in the attached group (bodyguard + leaders), each with firer count
       const weapons = [];
+      const check = action.override ? null : checkAttack(state);
+      const boosted = isFight && inSynapse(state,active.player,active.unitId);
+      const blocked = [];
       for (const u of groupUnits) {
         const list = isFight ? u.meleeWeapons || [] : u.rangedWeapons || [];
         const remaining = getRemainingModels(u, getUnitWoundsTaken(state, active.player, u.id));
@@ -960,18 +986,28 @@ export function guideReducer(state, action) {
             );
             if (row && Number(row.count) > equipped) equipped = Number(row.count);
           }
-          const firers = Math.min(equipped, Math.max(1, remaining));
+          const test = check?.(u.id,w);
+          if (test && !test.count) {
+            blocked.push({id:u.id, index:i, reason:test.reason});
+            return;
+          }
+          const firers = Math.min(equipped, remaining, test?.count ?? Infinity);
           weapons.push({
             ...w,
-            count: equipped,
+            s: boosted && Number(w.s) ? String(Number(w.s)+1) : w.s,
+            count: firers,
             firers,
             unitId: u.id,
             unitName: u.name,
             weaponIndex: i,
-            displayName: `${w.name} ×${equipped} (${u.name})`,
+            displayName: `${w.name} ×${firers} (${u.name})${boosted ? " · Synapse" : ""}`,
           });
         });
       }
+      const choice = action.unitId ? action : state.battleMap.selectedWeapon;
+      const failed = blocked.find(b=>b.id===choice?.unitId && b.index===Number(choice.weaponIndex)) ||
+        (!weapons.length && blocked[0]);
+      if (failed) return { ...state, attackWarning: failed.reason };
       if (!weapons.length) {
         return {
           ...state,
@@ -1027,6 +1063,7 @@ export function guideReducer(state, action) {
           unitId: id,
           name: u.name,
           woundsPerModel: getUnitWoundsPerModel(u),
+          composition: u.modelComposition,
           woundCapacity: capacity,
           woundsTaken: taken,
           isLeader,
@@ -1076,7 +1113,7 @@ export function guideReducer(state, action) {
       const unitId = action.unitId;
       const unit = findUnitInArmy(state[player]?.army, unitId);
       if (!unit) return state;
-      return { ...state, dicePanel: refineDicePanel(openBattleShockDicePanel({ player, unit })) };
+      return { ...state, dicePanel: refineDicePanel(openBattleShockDicePanel({ player, unit, count: inSynapse(state,player,unitId) ? 3 : 2 })) };
     }
 
     case 'DICE_OPEN_GENERIC': {
@@ -1303,99 +1340,107 @@ export function guideReducer(state, action) {
           },
         };
       }
-      const base = createInitialGuideState();
-      const merged = {
-        ...base,
-        player1: {
-          ...base.player1,
-          ...snap.player1,
-          score: { ...base.player1.score, ...(snap.player1?.score || {}) },
-        },
-        player2: {
-          ...base.player2,
-          ...snap.player2,
-          score: { ...base.player2.score, ...(snap.player2?.score || {}) },
-        },
-        firstPlayer: snap.firstPlayer === 'player2' ? 'player2' : 'player1',
-        battleReady: {
-          player1: !!snap.battleReady?.player1,
-          player2: !!snap.battleReady?.player2,
-        },
-        stratagems: {
-          player1: normalizeStratagemDeck(snap.stratagems?.player1),
-          player2: normalizeStratagemDeck(snap.stratagems?.player2),
-        },
-        stratagemSpent: {
-          player1: snap.stratagemSpent?.player1 && typeof snap.stratagemSpent.player1 === 'object' ? snap.stratagemSpent.player1 : {},
-          player2: snap.stratagemSpent?.player2 && typeof snap.stratagemSpent.player2 === 'object' ? snap.stratagemSpent.player2 : {},
-        },
-        deadUnits: {
-          player1: Array.isArray(snap.deadUnits?.player1) ? snap.deadUnits.player1 : [],
-          player2: Array.isArray(snap.deadUnits?.player2) ? snap.deadUnits.player2 : [],
-        },
-        unitWounds: {
-          player1: snap.unitWounds?.player1 && typeof snap.unitWounds.player1 === 'object' ? snap.unitWounds.player1 : {},
-          player2: snap.unitWounds?.player2 && typeof snap.unitWounds.player2 === 'object' ? snap.unitWounds.player2 : {},
-        },
-        leaderAttachments: {
-          player1: snap.leaderAttachments?.player1 && typeof snap.leaderAttachments.player1 === 'object' ? snap.leaderAttachments.player1 : {},
-          player2: snap.leaderAttachments?.player2 && typeof snap.leaderAttachments.player2 === 'object' ? snap.leaderAttachments.player2 : {},
-        },
-        woundKilledUnits: {
-          player1: Array.isArray(snap.woundKilledUnits?.player1) ? snap.woundKilledUnits.player1 : [],
-          player2: Array.isArray(snap.woundKilledUnits?.player2) ? snap.woundKilledUnits.player2 : [],
-        },
-        battleShocked: {
-          player1: Array.isArray(snap.battleShocked?.player1) ? snap.battleShocked.player1 : [],
-          player2: Array.isArray(snap.battleShocked?.player2) ? snap.battleShocked.player2 : [],
-        },
-        roundSnapshots: snap.roundSnapshots && typeof snap.roundSnapshots === 'object' ? snap.roundSnapshots : {},
-        combat: snap.combat && typeof snap.combat === 'object' ? snap.combat : null,
-        stepIndex: typeof snap.stepIndex === 'number' ? snap.stepIndex : 0,
-        completedSteps: snap.completedSteps || {},
-        cpAwarded: snap.cpAwarded || {},
-        unitPhaseUsed: snap.unitPhaseUsed || {},
-        started: !!snap.started,
-        battleMap:
-          snap.battleMap && typeof snap.battleMap === 'object'
-            ? migrateBattleMapModelIds({
-                ...createEmptyBattleMap(),
-                ...snap.battleMap,
-                layoutId: getLayoutById(snap.battleMap.layoutId).id,
-              })
-            : createEmptyBattleMap(),
-        session: {
-          ...(state.session || createEmptySession()),
-          roomCode: snap.session?.roomCode || state.session?.roomCode || null,
-          role: state.session?.role === 'host' ? 'host' : snap.session?.role || state.session?.role || 'guest',
-          panelOpen: false,
-          label: snap.session?.label || state.session?.label || '',
-          lastImportAt: new Date().toISOString(),
-        },
-        toast: {
-          id: `toast-${Date.now()}`,
-          message: 'Table synced from snapshot.',
-          tone: 'good',
-        },
-      };
-      merged.player1.army = normalizeArmy(merged.player1.army);
-      merged.player2.army = normalizeArmy(merged.player2.army);
-      merged.flow = rebuildFlow(merged);
-      if (snap.currentStepId) {
-        const idx = merged.flow.findIndex((s) => s.id === snap.currentStepId);
-        if (idx >= 0) merged.stepIndex = idx;
+      try {
+        const base = createInitialGuideState();
+        const merged = {
+          ...base,
+          player1: {
+            ...base.player1,
+            ...snap.player1,
+            score: { ...base.player1.score, ...(snap.player1?.score || {}) },
+          },
+          player2: {
+            ...base.player2,
+            ...snap.player2,
+            score: { ...base.player2.score, ...(snap.player2?.score || {}) },
+          },
+          firstPlayer: snap.firstPlayer === 'player2' ? 'player2' : 'player1',
+          battleReady: {
+            player1: !!snap.battleReady?.player1,
+            player2: !!snap.battleReady?.player2,
+          },
+          stratagems: {
+            player1: normalizeStratagemDeck(snap.stratagems?.player1),
+            player2: normalizeStratagemDeck(snap.stratagems?.player2),
+          },
+          stratagemSpent: {
+            player1: snap.stratagemSpent?.player1 && typeof snap.stratagemSpent.player1 === 'object' ? snap.stratagemSpent.player1 : {},
+            player2: snap.stratagemSpent?.player2 && typeof snap.stratagemSpent.player2 === 'object' ? snap.stratagemSpent.player2 : {},
+          },
+          deadUnits: {
+            player1: Array.isArray(snap.deadUnits?.player1) ? snap.deadUnits.player1 : [],
+            player2: Array.isArray(snap.deadUnits?.player2) ? snap.deadUnits.player2 : [],
+          },
+          unitWounds: {
+            player1: snap.unitWounds?.player1 && typeof snap.unitWounds.player1 === 'object' ? snap.unitWounds.player1 : {},
+            player2: snap.unitWounds?.player2 && typeof snap.unitWounds.player2 === 'object' ? snap.unitWounds.player2 : {},
+          },
+          leaderAttachments: {
+            player1: snap.leaderAttachments?.player1 && typeof snap.leaderAttachments.player1 === 'object' ? snap.leaderAttachments.player1 : {},
+            player2: snap.leaderAttachments?.player2 && typeof snap.leaderAttachments.player2 === 'object' ? snap.leaderAttachments.player2 : {},
+          },
+          woundKilledUnits: {
+            player1: Array.isArray(snap.woundKilledUnits?.player1) ? snap.woundKilledUnits.player1 : [],
+            player2: Array.isArray(snap.woundKilledUnits?.player2) ? snap.woundKilledUnits.player2 : [],
+          },
+          battleShocked: {
+            player1: Array.isArray(snap.battleShocked?.player1) ? snap.battleShocked.player1 : [],
+            player2: Array.isArray(snap.battleShocked?.player2) ? snap.battleShocked.player2 : [],
+          },
+          roundSnapshots: snap.roundSnapshots && typeof snap.roundSnapshots === 'object' ? snap.roundSnapshots : {},
+          dicePanel: snap.dicePanel || null,
+            history: Array.isArray(snap.history) ? snap.history : [],
+            mission: snap.mission || null,
+            combat: snap.combat && typeof snap.combat === 'object' ? snap.combat : null,
+          stepIndex: typeof snap.stepIndex === 'number' ? snap.stepIndex : 0,
+          completedSteps: snap.completedSteps || {},
+          cpAwarded: snap.cpAwarded || {},
+          unitPhaseUsed: snap.unitPhaseUsed || {},
+          started: !!snap.started,
+          battleMap:
+            snap.battleMap && typeof snap.battleMap === 'object'
+              ? recoverBoard(snap.battleMap)
+              : createEmptyBattleMap(),
+          session: {
+            ...(state.session || createEmptySession()),
+            roomCode: snap.session?.roomCode || state.session?.roomCode || null,
+            role: state.session?.role === 'host' ? 'host' : snap.session?.role || state.session?.role || 'guest',
+            panelOpen: false,
+            label: snap.session?.label || state.session?.label || '',
+            lastImportAt: new Date().toISOString(),
+          },
+          toast: {
+            id: `toast-${Date.now()}`,
+            message: 'Table synced from snapshot.',
+            tone: 'good',
+          },
+        };
+        for (const side of ['player1','player2']) {
+          const score=merged[side].score;
+          if (merged.battleReady[side] && score.ready == null) {
+            score.ready = Math.min(10,score.primary);
+            score.primary -= score.ready;
+          }
+        }
+        merged.player1.army = normalizeArmy(merged.player1.army);
+        merged.player2.army = normalizeArmy(merged.player2.army);
+        merged.flow = rebuildFlow(merged);
+        merged.stepIndex = recoverPosition(merged.flow, snap);
+        return merged;
+      } catch (error) {
+        return { ...state, toast: { id: 'import-'+Date.now(), tone:'warn', message: error.message } };
       }
-      return merged;
     }
 
     case 'SPEND_STRATAGEM': {
       const { player, stratagemId } = action;
       if (player !== 'player1' && player !== 'player2') return state;
       const id = String(stratagemId || '');
+      const usageKey = (state.flow[state.stepIndex]?.instance || 'setup') + ':' + id;
       const strat = (state.stratagems?.[player] || []).find((s) => s.id === id);
       if (!strat) return state;
       const spentMap = state.stratagemSpent?.[player] || {};
-      if (spentMap[id]) return state;
+      if (spentMap[usageKey]) return state;
       const cost = Math.max(0, Number(strat.cp) || 0);
       const cp = state[player].score.cp;
       if (cp < cost) return state;
@@ -1408,7 +1453,7 @@ export function guideReducer(state, action) {
         stratagemSpent: {
           player1: { ...(state.stratagemSpent?.player1 || {}) },
           player2: { ...(state.stratagemSpent?.player2 || {}) },
-          [player]: { ...spentMap, [id]: true },
+          [player]: { ...spentMap, [usageKey]: true },
         },
       };
     }
@@ -1417,11 +1462,12 @@ export function guideReducer(state, action) {
       const { player, stratagemId } = action;
       if (player !== 'player1' && player !== 'player2') return state;
       const id = String(stratagemId || '');
+      const usageKey = (state.flow[state.stepIndex]?.instance || 'setup') + ':' + id;
       const strat = (state.stratagems?.[player] || []).find((s) => s.id === id);
       if (!strat) return state;
       const spentMap = { ...(state.stratagemSpent?.[player] || {}) };
-      if (!spentMap[id]) return state;
-      delete spentMap[id];
+      if (!spentMap[usageKey]) return state;
+      delete spentMap[usageKey];
       const cost = Math.max(0, Number(strat.cp) || 0);
       return {
         ...state,
@@ -1725,6 +1771,7 @@ export function guideReducer(state, action) {
       const battleMap = {
         ...(state.battleMap || createEmptyBattleMap()),
         layoutId: layout.id,
+        embedded: layout.custom ? layout : null,
         layoutTransform: identityLayoutTransform(),
         camera: { x: 0, y: 0, zoom: 1 },
         losPreview: null,
@@ -1772,6 +1819,7 @@ export function guideReducer(state, action) {
         battleMap: {
           ...battleMap,
           layoutId: layout.id,
+        embedded: layout.custom ? layout : null,
           ...(battleMap.layoutId !== layout.id
             ? {
                 layoutTransform: identityLayoutTransform(),
@@ -1960,7 +2008,7 @@ export function guideReducer(state, action) {
         let footprintChanged = false;
         const models = entry.models.map((m) => {
           const u = army.units.find((x) => x.id === m.unitId);
-          if (!unitIsFrame(u) || m.shape === 'rect') return m;
+          if (!u || m.shape !== 'circle' || (!unitIsFrame(u) && getModelFootprint(u).shape !== 'oval')) return m;
           footprintChanged = true;
           return {
             ...m,
@@ -2089,6 +2137,19 @@ export function guideReducer(state, action) {
       };
     }
 
+    case 'SET_HULL': {
+      const map=state.battleMap;
+      const key=map.selectedUnitKey;
+      const entry=map.unitsOnMap[key];
+      if (!entry || ![action.widthIn,action.lengthIn].every(n=>Number.isFinite(n) && n>0 && n<=60)) return state;
+      const models=entry.models.map(m=>m.id===map.selectedModelId && m.shape==='rect'
+        ? {...m,widthIn:action.widthIn,lengthIn:action.lengthIn,radiusIn:Math.hypot(action.widthIn,action.lengthIn)/2,calibrated:true}
+        : m);
+      const next={...state,battleMap:{...map,unitsOnMap:{...map.unitsOnMap,[key]:{...entry,models}}}};
+      next.battleMap.losPreview=computeLosFromCombat(next);
+      return next;
+    }
+
     case 'MAP_MOVE_MODELS': {
       const battleMap = state.battleMap || createEmptyBattleMap();
       const entry = battleMap.unitsOnMap?.[action.unitKey];
@@ -2134,7 +2195,7 @@ export function guideReducer(state, action) {
           next = { ...m, ...footprint, rotation: Number(m.rotation) || 0 };
           changed = true;
         }
-        if (next.shape !== 'rect') return m;
+        if (next.shape !== 'rect' && next.shape !== 'oval') return m;
         let rotation;
         if (Number.isFinite(absolute)) {
           rotation = ((absolute % 360) + 360) % 360;
@@ -2324,16 +2385,15 @@ export function guideReducer(state, action) {
           },
           roundSnapshots:
             saved.roundSnapshots && typeof saved.roundSnapshots === 'object' ? saved.roundSnapshots : {},
+          dicePanel: saved.dicePanel || null,
+          history: Array.isArray(saved.history) ? saved.history : [],
+          mission: saved.mission || null,
           combat: saved.combat && typeof saved.combat === 'object' ? saved.combat : null,
           started: !!saved.started,
           viewMode: 'battleSim',
           battleMap:
             saved.battleMap && typeof saved.battleMap === 'object'
-              ? migrateBattleMapModelIds({
-                  ...createEmptyBattleMap(),
-                  ...saved.battleMap,
-                  layoutId: getLayoutById(saved.battleMap.layoutId).id,
-                })
+              ? recoverBoard(saved.battleMap)
               : createEmptyBattleMap(),
           session: {
             ...createEmptySession(),
@@ -2347,13 +2407,17 @@ export function guideReducer(state, action) {
           toast: null,
           appEdition: 'pro-v1',
         };
+        for (const side of ['player1','player2']) {
+          const score=merged[side].score;
+          if (merged.battleReady[side] && score.ready == null) {
+            score.ready = Math.min(10,score.primary);
+            score.primary -= score.ready;
+          }
+        }
         merged.player1.army = normalizeArmy(merged.player1.army);
         merged.player2.army = normalizeArmy(merged.player2.army);
         merged.flow = rebuildFlow(merged);
-        if (saved.currentStepId) {
-          const idx = merged.flow.findIndex((s) => s.id === saved.currentStepId);
-          if (idx >= 0) merged.stepIndex = idx;
-        }
+        merged.stepIndex = recoverPosition(merged.flow, saved);
         return merged;
       } catch (_) {
         return state;
@@ -2376,11 +2440,14 @@ export function guideReducer(state, action) {
             ...(state.session || createEmptySession()),
             panelOpen: false,
           },
+          phaseKey: state.flow[state.stepIndex]?.instance,
           currentStepId: state.flow[state.stepIndex]?.id || null,
         };
         localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
-      } catch (_) {}
-      return state;
+        return { ...state, saveFailed: false };
+      } catch (_) {
+        return { ...state, saveFailed: true };
+      }
 
     default:
       return state;

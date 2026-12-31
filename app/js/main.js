@@ -1,3 +1,4 @@
+import { moveWarning, incoherentUnits } from './battleSim/checks.js';
 import { createInitialGuideState, guideReducer } from './guide/guideState.js';
 import { renderGuide } from './guideRender.js';
 import {
@@ -37,6 +38,8 @@ try {
   let state = createInitialGuideState();
   state = guideReducer(state, { type: 'RESTORE' });
 
+  const undo = [];
+  const tracked = /^(ADJUST_SCORE|TOGGLE_BATTLE_READY|ADJUST_UNIT_WOUNDS|TOGGLE_BATTLE_SHOCK|SET_MISSION|MAP_MOVE_MODELS|MAP_ROTATE_MODEL|MAP_DEPLOY_UNIT|MAP_WITHDRAW_UNIT|MAP_FLIP_HORIZONTAL|MAP_ROTATE_90|MAP_RESET_ORIENTATION|MAP_ADD_SPECIAL_MARKER|MAP_MOVE_SPECIAL|MAP_REMOVE_SPECIAL_MARKER|SPEND_STRATAGEM|UNSPEND_STRATAGEM|NEXT_STEP|PREV_STEP|GOTO_STEP|SET_MAP_LAYOUT|SET_LEADER_ATTACHMENT|TOGGLE_UNIT_DEAD|TOGGLE_UNIT_USED|SET_HULL|APPLY_CHARGE_ROLL)$/;
   let saveTimer = null;
 
   function flushSave() {
@@ -51,7 +54,9 @@ try {
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       saveTimer = null;
-      state = guideReducer(state, { type: 'SAVE' });
+      const failed=state.saveFailed;
+      flushSave();
+      if (!failed && state.saveFailed) dispatch({type:'SHOW_TOAST',tone:'warn',message:'Autosave failed. Export a snapshot from Table.'});
     }, 400);
   }
 
@@ -62,10 +67,62 @@ try {
   function dispatch(action) {
     if (action.type === 'SAVE') {
       flushSave();
+      dispatch({type:'SHOW_TOAST',tone:state.saveFailed?'warn':'good',message:state.saveFailed?'Save failed. Export a snapshot from Table.':'Battle saved locally.'});
       return;
     }
 
-    state = guideReducer(state, action);
+    const previous=state;
+    let exception='';
+    if (action.type==='NEXT_STEP') {
+      const units=incoherentUnits(state);
+      if (units.length) {
+        if (!confirm('Check horizontal coherency for '+units.join(', ')+'. Continue with an exception?')) return;
+        exception='Coherency exception • '+units.join(', ');
+      }
+    }
+    if (action.type==='MAP_MOVE_MODELS') {
+      const warning=moveWarning(state,action);
+      if (warning && !confirm(warning)) {
+        renderGuide(document.getElementById('root'),state,dispatch);
+        return;
+      }
+      if (warning) exception='Movement exception';
+    }
+    if (action.type==='UNDO_ACTION') {
+      if (!undo.length) return dispatch({type:'SHOW_TOAST',message:'No recorded actions to undo.',tone:'info'});
+      state={...undo.pop(),toast:null};
+    } else {
+      state=guideReducer(previous,action);
+      if (state.attackWarning) {
+        const reason=state.attackWarning;
+        state=previous;
+        if (!confirm(reason+'. No eligible models for this profile. Override the board checks for this attack?')) return;
+        exception='Attack exception • '+reason;
+        state=guideReducer(previous,{...action,override:true});
+      }
+      if (/^(LOAD_ARMY|CLEAR_ARMY|START_GAME|RESET_GAME|IMPORT_BATTLE_SNAPSHOT)$/.test(action.type)) undo.length=0;
+      if (tracked.test(action.type) && state!==previous) {
+        undo.push(previous);
+        if (undo.length>50) undo.shift();
+      } else if (/^(DICE_|APPLY_|SET_UNIT|TOGGLE_UNIT)/.test(action.type) && state!==previous) {
+        // Avoid reverting a later combat result with a stale movement snapshot.
+        if (state.unitWounds!==previous.unitWounds || state.deadUnits!==previous.deadUnits) undo.push(previous);
+      }
+      const changes=[];
+      if (exception) changes.push(exception);
+      for (const side of ['player1','player2']) {
+        for (const k of ['cp','primary','secondary','ready']) {
+          const delta=(state[side].score[k]||0)-(previous[side].score[k]||0);
+          if (delta) changes.push((side==='player1'?'P1 ':'P2 ')+k+' '+(delta>0?'+':'')+delta);
+        }
+      }
+      if (action.type==='RESET_GAME') document.body.classList.remove('board-focus');
+      if (changes.length && !/^(RESET_GAME|IMPORT_BATTLE_SNAPSHOT)$/.test(action.type)) {
+        const step=state.flow[state.stepIndex];
+        const where=step?.round?'R'+step.round+' '+(step.player || '')+' '+step.label:'Setup';
+        state={...state,history:[...(state.history||[]),where+'  ·  '+changes.join(' / ')]};
+      }
+    }
 
     if (action.type !== 'RESTORE' && action.type !== 'CLEAR_TOAST' && action.type !== 'SHOW_TOAST') {
       scheduleSave();
@@ -95,7 +152,7 @@ try {
   }
 
   window.addEventListener('keydown', (e) => {
-    if (isTypingTarget(e.target)) return;
+    if (document.querySelector('dialog[open]') || isTypingTarget(e.target)) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
 
     if (e.key === ']' || e.key === 'ArrowRight') {
@@ -112,8 +169,7 @@ try {
     }
     if (e.key === 's' || e.key === 'S') {
       e.preventDefault();
-      flushSave();
-      dispatch({ type: 'SHOW_TOAST', message: 'Battle saved locally.', tone: 'good' });
+      dispatch({type:'SAVE'});
       return;
     }
     if (e.key === 't' || e.key === 'T') {

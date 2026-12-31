@@ -7,6 +7,10 @@ import { getCoreKeywordRuleIndex } from './coreKeywordRules.js';
 
 const CONFIG_NAMES = new Set(['Battle Size', 'Detachment', 'Force Disposition', 'Show/Hide Options']);
 
+function selectionPoints(sel) {
+  return getPoints(sel.costs) + (sel.selections || []).reduce((n, child) => n + selectionPoints(child), 0);
+}
+
 function getPoints(costs) {
   const pts = (costs || []).find((c) => c.name === 'pts');
   return pts?.value ?? 0;
@@ -354,6 +358,8 @@ export function parseBaseSize(raw) {
     return { label: '', mm: 0, kind: '' };
   }
   if (/hull/i.test(label)) return { label, mm: 0, kind: 'hull' };
+  const oval = label.match(/([\d.]+)\s*(?:mm)?\s*[x×]\s*([\d.]+)\s*mm/i);
+  if (oval) return { label, kind: 'oval', mm: Number(oval[2]) };
   const m = label.match(/~?\s*(\d+(?:\.\d+)?)\s*mm/i);
   if (m) {
     const mm = Number(m[1]);
@@ -954,7 +960,7 @@ function parseUnit(sel) {
     id: sel.id,
     name: sel.name,
     type: sel.type,
-    points: getPoints(sel.costs),
+    points: selectionPoints(sel),
     modelCount,
     initialModelCount: modelCount,
     woundsPerModel: majorityWounds || parseWoundValue(stats.W),

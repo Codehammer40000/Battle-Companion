@@ -207,7 +207,7 @@ export function renderDiceRollerPanel(state) {
     }
   }
   if (panel.mode === 'battleshock') {
-    summaryBits.push(`2D6 = ${panel.summary?.total ?? '—'} vs ${panel.summary?.need}+`);
+    summaryBits.push(`${panel.context.count || 2}D6 = ${panel.summary?.total ?? '—'} vs ${panel.summary?.need}+`);
     summaryBits.push(panel.summary?.success ? 'PASSED' : 'FAILED');
   }
   if (panel.mode === 'advance') {
@@ -380,7 +380,7 @@ export function renderDiceRollerPanel(state) {
           <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="dice-reroll-all">Reroll all</button>
           ${
             panel.mode === 'battleshock'
-              ? `<button type="button" class="ui-btn ui-btn-primary" data-action="dice-reroll-ld">Reroll 2D6</button>
+              ? `<button type="button" class="ui-btn ui-btn-primary" data-action="dice-reroll-ld">Reroll ${panel.context.count || 2}D6</button>
                  <button type="button" class="ui-btn ${panel.summary?.success ? 'ui-btn-ghost' : 'ui-btn-danger'}" data-action="dice-apply-ld">${panel.summary?.success ? 'Clear shock' : 'Mark shocked'}</button>`
               : ''
           }
