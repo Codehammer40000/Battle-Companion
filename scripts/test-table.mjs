@@ -118,3 +118,39 @@ for(const player1 of options)for(const player2 of options){
 assert.equal(paths.size,25);
 assert.equal(primaryReference({},'player1'),undefined);
 assert.equal(primaryReference({player1:'Take and Hold',player2:'Disruption'},'player1')[0],'Determined Acquisition');
+
+import { firstObstructionAlongRay, modelTouchesArea, buildMergedCentreAreaGroups } from '../app/js/battleSim/battleLos.js';
+import { BUILTIN_LAYOUTS } from '../app/js/battleSim/layouts.js';
+import { pointInArea } from '../app/js/geometry.js';
+import { applyLayoutTransform } from '../app/js/battleSim/layoutTransform.js';
+const footprint={id:'base',bounds:{x:10,y:3,w:10,h:6}};
+const wall={id:'wall',areaId:'base',bounds:{x:15.123,y:4,w:.02,h:4},category:'dense'};
+const shot=(x,end,y,category='dense',targetModel)=>firstObstructionAlongRay(
+  {x,y},{x:end,y},{terrainAreas:[footprint],terrainFeatures:[{...wall,category}]},
+  {x,y,radiusIn:.25},null,{targetModel});
+assert.equal(shot(0,60,5).kind,'area');
+assert.equal(shot(12,60,5).kind,'feature');
+assert.equal(shot(60,12,5).kind,'feature');
+assert.equal(shot(12,60,5,'light'),null);
+assert.equal(shot(0,60,5,'light').kind,'area');
+assert.equal(shot(0,12,5),null);
+assert.equal(shot(0,60,10),null);
+assert.equal(shot(0,21,3.5,'light',{x:20.5,y:3.5,radiusIn:.6}),null);
+assert.ok(modelTouchesArea({x:9,y:4,radiusIn:1},footprint));
+let checked=0;
+for(const board of BUILTIN_LAYOUTS.slice(1)){
+  for(const ops of [[],['rotate90','flipH']]){
+    const l=applyLayoutTransform(board,{ops});
+    if(l.diagram){
+      assert.equal(l.terrainAreas.length,l.diagram<=7?6:5);
+      assert.ok([...buildMergedCentreAreaGroups(l.terrainAreas).values()].every(set=>set.size===1),l.name);
+    }
+    for(const f of l.terrainFeatures){
+      const center=f.polygon.reduce((r,p)=>({x:r.x+p.x/f.polygon.length,y:r.y+p.y/f.polygon.length}),{x:0,y:0});
+      assert.deepEqual(l.terrainAreas.filter(a=>pointInArea(center,a)).map(a=>a.id),[f.areaId]);
+      if(!ops.length)checked++;
+    }
+  }
+}
+assert.equal(checked,210);
+console.log('210 feature links, transformed boards, 12 diagrams and footprint vs wall tests passed');

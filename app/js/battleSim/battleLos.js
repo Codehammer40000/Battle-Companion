@@ -7,12 +7,9 @@
  *
  * Rules:
  * - Measure from any point on attacker base to any point on target base.
- * - Yellow (light) features never block.
- * - Green (dense) features block unless that attacking model touches/is inside that feature's area.
- * - Terrain areas with ≥1 yellow/green feature are solid buildings: cannot see THROUGH them
- *   (both endpoints outside). Can see INTO them (target inside) but features still apply.
- * - See-through/out is per model: only the attacking model that is inside/touching an area gets
- *   that exemption — teammates behind the same building do not.
+ * - Both models' own footprints are exempt from obscuring (13.10).
+ * - Dense physical walls still block ground-level shots (13.11).
+ * - Light features contribute to obscuring. Check actual height and gaps manually.
  * - Touching centre-objective halves (objectiveType centre) merge into one LoS area:
  *   inside either half counts as inside both. Non-touching centre pieces stay separate.
  */
@@ -135,7 +132,16 @@ function pointInFeature(point, feature) {
 export function modelTouchesArea(model, area) {
   if (!model || !area) return false;
   if (pointInArea({ x: model.x, y: model.y }, area)) return true;
-  for (const p of sampleModelPerimeter(model, 20)) {
+  if(!['oval','rect'].includes(model.shape) && model.radiusIn>0){
+    const poly=losBoundary(area);
+    for(let i=0,j=poly.length-1;i<poly.length;j=i++){
+      const a=poly[j],b=poly[i],dx=b.x-a.x,dy=b.y-a.y;
+      const t=Math.min(1,Math.max(0,((model.x-a.x)*dx+(model.y-a.y)*dy)/(dx*dx+dy*dy||1)));
+      if(Math.hypot(model.x-a.x-t*dx,model.y-a.y-t*dy)<=model.radiusIn+1e-8)return true;
+    }
+    return false;
+  }
+  for (const p of sampleModelPerimeter(model, 32)) {
     if (pointInArea(p, area)) return true;
   }
   return false;
@@ -206,7 +212,10 @@ export function buildMergedCentreAreaGroups(areas) {
   for (const c of centrals) parent.set(c.id, c.id);
   for (let i = 0; i < centrals.length; i++) {
     for (let j = i + 1; j < centrals.length; j++) {
-      if (aabbTouch(centrals[i].bounds, centrals[j].bounds)) {
+      const a=centrals[i], b=centrals[j];
+      // Rotated, separated objectives can have overlapping bounding boxes.
+      if (aabbTouch(a.bounds,b.bounds) && (losBoundary(a).some(p=>modelTouchesArea({...p,radiusIn:.35},b)) ||
+          losBoundary(b).some(p=>modelTouchesArea({...p,radiusIn:.35},a)))) {
         union(centrals[i].id, centrals[j].id);
       }
     }
@@ -239,85 +248,70 @@ function expandInsideIds(seeds, areaGroups) {
   return out;
 }
 
-function pointInLinkedAreas(point, area, areasById, areaGroups) {
-  const group = areaGroups.get(area.id) || new Set([area.id]);
-  for (const id of group) {
-    const a = areasById.get(id);
-    if (a && pointInArea(point, a)) return true;
+// Segment/polygon intersections avoid stepping over thin walls on long shots.
+function losBoundary(shape) {
+  if(shape.polygon?.length>=3)return shape.polygon;
+  if(!shape.bounds)return [];
+  const {x,y,w,h}=shape.bounds;
+  return [{x,y},{x:x+w,y},{x:x+w,y:y+h},{x,y:y+h}];
+}
+
+function losEntry(from,to,shape) {
+  const b=shape.bounds;
+  if(b && (Math.max(from.x,to.x)<b.x-.02 || Math.min(from.x,to.x)>b.x+b.w+.02 ||
+    Math.max(from.y,to.y)<b.y-.02 || Math.min(from.y,to.y)>b.y+b.h+.02))return Infinity;
+  if(pointInFeature(from,shape))return 0;
+  const dx=to.x-from.x,dy=to.y-from.y,points=losBoundary(shape);
+  let best=Infinity;
+  for(let i=0,j=points.length-1;i<points.length;j=i++) {
+    const a=points[j],b=points[i],sx=b.x-a.x,sy=b.y-a.y;
+    const cross=dx*sy-dy*sx;
+    if(Math.abs(cross)<1e-10)continue;
+    const x=a.x-from.x,y=a.y-from.y;
+    const t=(x*sy-y*sx)/cross,u=(x*dy-y*dx)/cross;
+    if(t>=0 && t<=1 && u>=0 && u<=1 && t<best)best=t;
   }
-  return false;
+  return best;
 }
 
-/** Cached terrain indexes for a layout (rebuilt when layout identity changes). */
-let losLayoutCache = { key: '', ctx: null };
-
-function layoutLosCacheKey(layout, battleMap) {
-  const ops = battleMap?.layoutTransform?.ops;
-  const opKey = Array.isArray(ops) ? ops.join(',') : '';
-  return `${battleMap?.layoutId || layout?.id || 'blank'}|${opKey}|${layout?.terrainAreas?.length || 0}|${layout?.terrainFeatures?.length || 0}`;
-}
-
-function getLosLayoutContext(layout, battleMap) {
-  const key = layoutLosCacheKey(layout, battleMap);
-  if (!layout.custom && losLayoutCache.key === key && losLayoutCache.ctx) return losLayoutCache.ctx;
-  const features = layout?.terrainFeatures || [];
-  const areas = layout?.terrainAreas || [];
-  const ctx = {
-    features,
-    areas,
-    areasById: new Map(areas.map((a) => [a.id, a])),
-    areaGroups: buildMergedCentreAreaGroups(areas),
-    solidAreas: areas.filter((a) => areaIsSolidBuilding(a, features)),
+function getLosLayoutContext(layout) {
+  const features=layout.terrainFeatures||[], areas=layout.terrainAreas||[];
+  return {
+    walls:features.filter(isGreenFeature),
+    areas,areaGroups:buildMergedCentreAreaGroups(areas),
+    obscuring:areas.filter(a=>areaIsSolidBuilding(a,features)),
+    membership:new WeakMap(),
   };
-  if (!layout.custom) losLayoutCache = { key, ctx };
-  return ctx;
 }
 
-/**
- * Walk the segment and find the earliest obstruction for this attacking model.
- * Returns { t, point, kind } or null if clear.
- * Terrain inside/see-through uses only `attackerModel` (not the whole unit).
- * @param {object} [losCtx] precomputed layout indexes from getLosLayoutContext
- * @param {{ steps?: number }} [opts]
- */
-export function firstObstructionAlongRay(from, to, layout, attackerModel, losCtx = null, opts = {}) {
-  const ctx = losCtx || getLosLayoutContext(layout, null);
-  const { features, areas, areasById, areaGroups, solidAreas } = ctx;
-
-  const touched = areas.filter((a) => modelTouchesArea(attackerModel, a)).map((a) => a.id);
-  // Inside one centre half ⇒ inside the whole merged centre block (for this model only)
-  const attackerInside = expandInsideIds(touched, areaGroups);
-
-  const STEPS = Math.max(24, opts.steps || 64);
-  for (let i = 1; i <= STEPS; i++) {
-    const t = i / STEPS;
-    const p = lerp(from, to, t);
-
-    // Green features block unless this model is inside that feature's area (or linked centre half)
-    for (const f of features) {
-      if (!isGreenFeature(f)) continue;
-      if (attackerInside.has(f.areaId)) continue;
-      if (pointInFeature(p, f)) {
-        return { t, point: p, kind: 'feature', id: f.id };
-      }
-    }
-
-    // Solid buildings: block seeing THROUGH (not into, not when this model is inside)
-    for (const area of solidAreas) {
-      if (!pointInArea(p, area)) continue;
-      if (attackerInside.has(area.id)) continue;
-      // Seeing into this building or any linked centre half — area itself doesn't block
-      if (pointInLinkedAreas(to, area, areasById, areaGroups)) continue;
-      return { t, point: p, kind: 'area', id: area.id };
-    }
+function occupiedAreas(ctx,model){
+  if(!ctx.membership.has(model)){
+    const touched=ctx.areas.filter(a=>{
+      const b=a.bounds, r=Math.max(model.radiusIn||0, Math.hypot(model.widthIn||0,model.lengthIn||0)/2);
+      if(b && (model.x+r<b.x-.02 || model.y+r<b.y-.02 || model.x-r>b.x+b.w+.02 || model.y-r>b.y+b.h+.02))return false;
+      return modelTouchesArea(model,a);
+    }).map(a=>a.id);
+    ctx.membership.set(model,expandInsideIds(touched,ctx.areaGroups));
   }
-  return null;
+  return ctx.membership.get(model);
 }
 
-/**
- * Best edge-to-edge attempt from one attacker model to one target model.
- * @param {{ perimeterSamples?: number, steps?: number }} [opts]
- */
+export function firstObstructionAlongRay(from,to,layout,attackerModel,losCtx=null,opts={}) {
+  const ctx=losCtx||getLosLayoutContext(layout);
+  const origin=occupiedAreas(ctx,attackerModel||from);
+  const destination=occupiedAreas(ctx,opts.targetModel||to);
+  let hit=null;
+  function test(shape,kind){
+    const t=losEntry(from,to,shape);
+    if(t<(hit?.t??Infinity))hit={t,point:lerp(from,to,t),kind,id:shape.id};
+  }
+  for(const wall of ctx.walls)test(wall,'feature');
+  for(const area of ctx.obscuring){
+    if(!origin.has(area.id)&&!destination.has(area.id))test(area,'area');
+  }
+  return hit;
+}
+
 function rayBetweenModels(attacker, targetModel, layout, losCtx, opts = {}) {
   const samples = opts.perimeterSamples || 16;
   const tSamples = sampleModelPerimeter(targetModel, samples);
@@ -329,7 +323,7 @@ function rayBetweenModels(attacker, targetModel, layout, losCtx, opts = {}) {
 
   for (const to of tSamples) {
     const from = edgePointOnModel(attacker, to);
-    const hit = firstObstructionAlongRay(from, to, layout, attacker, losCtx, opts);
+    const hit = firstObstructionAlongRay(from, to, layout, attacker, losCtx, {targetModel});
     const dist = distance(from, to);
     if (!hit) {
       if (!bestClear || dist < bestClear.dist) {
@@ -367,8 +361,9 @@ export function computeBattleLos(state, shooterKey, targetKey) {
   if (!shooter?.models?.length || !target?.models?.length) return null;
 
   const layout = getActiveBattleLayout(state.battleMap);
-  const losCtx = getLosLayoutContext(layout, state.battleMap);
-  const previewOpts = { perimeterSamples: 12, steps: 48 };
+  if (layout.diagram) return null;
+  const losCtx = getLosLayoutContext(layout);
+  const previewOpts = { perimeterSamples: 12 };
   const attackerModels = shooter.models;
   const targetModels = target.models;
 

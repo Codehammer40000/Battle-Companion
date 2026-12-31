@@ -2,6 +2,7 @@
  * SVG map rendering for Battle Sim — grid, terrain, models, radii, LOS.
  */
 
+import { diagramBackdrop } from './layoutData/diagrams.js';
 import { getLayoutById, getActiveBattleLayout } from './layouts.js';
 import { boardSizeForLayout } from './battleMapState.js';
 
@@ -299,6 +300,7 @@ export function renderMapSvg(state, options = {}) {
             </select>
           </label>
           ${orient}
+          ${layout.diagram?'<strong style="color:#ffca82">Archive · estimated objectives · manual LoS</strong>':''}
         </div>
         <div class="pro-map-rail-group" data-rail="view">
           <span class="pro-map-rail-label">View</span>
@@ -331,6 +333,7 @@ export function renderMapSvg(state, options = {}) {
             <rect x="0" y="0" width="${svgW}" height="${svgH}" fill="#09121b" />
             <g class="battle-map-world" transform="${transform}">
               <rect x="0" y="0" width="${toPx(board.width)}" height="${toPx(board.height)}" fill="#12212b" stroke="#63808c" stroke-width="2" />
+              ${diagramBackdrop(layout,PPI)}
               ${renderGrid(board.width, board.height)}
               ${renderDeploymentZones(layout.deploymentZones)}
               ${renderTerrainAreas(layout.terrainAreas)}

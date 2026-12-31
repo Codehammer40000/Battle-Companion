@@ -1,5 +1,5 @@
 import {downloadSnapshotJson} from './battleSession.js';
-import { getActiveBattleLayout } from './layouts.js';
+import { getActiveBattleLayout, BUILTIN_LAYOUTS } from './layouts.js';
 import { modelTouchesArea, buildMergedCentreAreaGroups } from './battleLos.js';
 
 // External reference directory only. Rows are the player's choice, columns the opponent's.
@@ -114,7 +114,9 @@ export function openMission(state,dispatch) {
   reference(guide,'Secondaries','secondary-missions');
   node(dlg,'p','Choose both primaries to see each player’s mission. Links open GDM in a new tab. Check the card side and scoring limits there.');
   const matchup=node(dlg,'section');
+  const layoutTools=node(dlg,'div');
   function showPair(){
+    layoutTools.replaceChildren();
     matchup.replaceChildren();
     players.forEach((side,i)=>{
       const pane=node(matchup,'div');
@@ -131,6 +133,24 @@ export function openMission(state,dispatch) {
       const result=primaryReference(mission.choices,side);
       if(result)reference(pane,result[0],'primary-missions/'+result[1]);
     });
+    const pair=players.map(side=>mission.choices?.[side]);
+    if(pair.every(n=>primaryChoices.includes(n))){
+      const route=pair.map(v=>v.toLowerCase().replaceAll(' ','-')).join('/');
+      reference(layoutTools,'GDM · view layouts 1–3','layouts/'+route);
+      const codes=['TH','PF','RE','PA','DI'];
+      const tags=pair.map(n=>codes[primaryChoices.indexOf(n)]).sort().join('-');
+      const matches=BUILTIN_LAYOUTS.filter(l=>l.diagram
+        ? [...l.pair].sort().join('|')===[...pair].sort().join('|')
+        : l.source?.split(' ')[2]?.split('-').slice(0,2).sort().join('-')===tags);
+      if(matches.length){
+        node(layoutTools,'p','Local boards for this pairing · check orientation and revision against GDM. Diagrams require manual visibility checks.');
+        for(const l of matches)button(layoutTools,l.name,()=>{
+          if(!confirm('Apply mission settings and switch board? Existing models keep their coordinates.'))return;
+          dlg.addEventListener('close',()=>dispatch({type:'SET_MAP_LAYOUT',layoutId:l.id}),{once:true});
+          dlg.close();
+        });
+      }else node(layoutTools,'p','No local board for this pairing. Use the reference above or import a board.');
+    }else reference(layoutTools,'Browse GDM layouts','layouts');
   }
   showPair();
   node(dlg,'p','Primary notes and custom scoring conditions');

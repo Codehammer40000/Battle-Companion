@@ -54,3 +54,10 @@ Fan project. Warhammer 40,000 © Games Workshop Ltd.
 
 ### External mission references
 In Mission, choose each player's primary to resolve both GDM links. Add secondary titles individually or paste your own list, one title per line. The GDM index links to Defender pages. Confirm the applicable version externally. Fixed eligibility warnings cover recognized names only. Custom choices remain possible. Packs retain both primary choices and work with earlier v1 packs. Links require internet access. No card text or images are bundled and scoring remains manual.
+
+### Terrain library and visibility
+Mission links both selections to the matching GDM layout page. Local matches include reversed pairings. Check deployment orientation before placing models. Rapid Ingress A/B/C labels are source identifiers and do not imply equivalence to current GDM numbering.
+
+The 12 archived diagram boards use the repository's high-resolution pages, cropped to a 44 × 60 inch portrait table. The deployment shading and walls are part of the image. Objective polygons are hand estimates. Check close calls on the diagram. The image requires the scripts/layout-previews directory alongside the hosted HTML. Edit board supports tracing terrain over the image. Remove diagram only after adding the areas and physical features needed for automated visibility. Keeping the diagram enables manual sight checks.
+
+On the seven Rapid Ingress boards, each feature's mean vertex position was checked against all footprints. Unique containment corrected 34 assignments. This checks linkage, not an exact survey of wall edges. Obscuring areas exclude the two models' occupied areas. Ground-level dense walls are tested independently via segment intersections. The preview still samples model perimeters and assumes light features are see-through. Players judge actual height, openings, partial cover, hidden status and special cases.

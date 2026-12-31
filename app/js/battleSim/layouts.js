@@ -2,6 +2,8 @@
  * Terrain layouts for Battle Sim.
  */
 
+import { pointInArea } from '../geometry.js';
+import { DIAGRAM_BOARDS } from './layoutData/diagrams.js';
 import { SEARCH_AND_DESTROY_LAYOUT } from './layoutData/searchAndDestroy.js';
 import { MEATGRINDER_1_LAYOUT } from './layoutData/meatgrinder1.js';
 import { UNSTOPPABLE_FORCE_LAYOUT } from './layoutData/unstoppableForce.js';
@@ -25,15 +27,29 @@ export const BLANK_LAYOUT = {
   measurements: { lines: [], labels: [] },
 };
 
+// Legacy converters sometimes assigned nearby walls to the same footprint.
+// Restrict repair to the audited seven boards. Leave custom links alone.
+function linkLegacyFeatures(layout) {
+  const terrainFeatures=layout.terrainFeatures.map(f=>{
+    const n=f.polygon.length;
+    const centre=f.polygon.reduce((p,v)=>({x:p.x+v.x/n,y:p.y+v.y/n}),{x:0,y:0});
+    const matches=layout.terrainAreas.filter(a=>pointInArea(centre,a));
+    return matches.length===1?{...f,areaId:matches[0].id}:f;
+  });
+  const code=layout.source.match(/Rapid Ingress ([A-Z]{2}-[A-Z]{2}-[ABC])/)[1];
+  return {...layout,terrainFeatures,name:code+' · '+layout.name};
+}
+
 export const BUILTIN_LAYOUTS = [
   BLANK_LAYOUT,
-  SEARCH_AND_DESTROY_LAYOUT,
+  ...[SEARCH_AND_DESTROY_LAYOUT,
   MEATGRINDER_1_LAYOUT,
   UNSTOPPABLE_FORCE_LAYOUT,
   PURGE_VS_TAKE_AND_HOLD_C_LAYOUT,
   PRIORITY_ASSETS_VS_PRIORITY_ASSETS_B_LAYOUT,
   PRIORITY_ASSETS_VS_TAKE_AND_HOLD_B_LAYOUT,
-  PRIORITY_ASSETS_VS_PURGE_THE_FOE_A_LAYOUT,
+  PRIORITY_ASSETS_VS_PURGE_THE_FOE_A_LAYOUT].map(linkLegacyFeatures),
+  ...DIAGRAM_BOARDS,
 ];
 
 /** Built-in layouts only (no custom). Prefer getAllLayouts() for UI. */

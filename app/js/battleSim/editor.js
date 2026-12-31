@@ -1,3 +1,4 @@
+import { diagramBackdrop } from './layoutData/diagrams.js';
 import { getActiveBattleLayout } from './layouts.js';
 import { saveCustomLayout } from './layoutImport.js';
 import { downloadSnapshotJson } from './battleSession.js';
@@ -19,6 +20,10 @@ const uid=()=> 'piece-'+crypto.randomUUID();
 export function readBoardFile(data) {
   if (!data || ![data.width,data.height].every(v=>Number.isFinite(v)&&v>=6&&v<=240)) throw Error('Choose dimensions between 6 and 240 inches.');
   const board={width:data.width,height:data.height,name:String(data.name||'Battlefield'),custom:true,objectives:[],measurements:{lines:[],labels:[]}};
+  if(Number.isInteger(data.diagram)&&data.diagram>=1&&data.diagram<=12){
+    board.diagram=data.diagram;
+    board.diagramOps=Array.isArray(data.diagramOps)?data.diagramOps.filter(op=>['flipH','rotate90'].includes(op)):[];
+  }
   const ids=new Map();
   for (const layer of layers) {
     if (!Array.isArray(data[layer]) || data[layer].length>500) throw Error('Invalid board layer.');
@@ -38,7 +43,7 @@ export function readBoardFile(data) {
         shape.role=shape.color==='red'?'attacker':'defender';
       } else {
         shape.isObjective=!!item.isObjective;
-        shape.objectiveType=['home','centre','central','neutral'].includes(item.objectiveType)?item.objectiveType:null;
+        shape.objectiveType=['home','centre','central','neutral','expansion'].includes(item.objectiveType)?item.objectiveType:null;
         shape.obscuring=!!item.obscuring;
       }
       if (Number.isFinite(item.heightIn)) shape.heightIn=item.heightIn;
@@ -59,7 +64,7 @@ export function editBattlefield(state,dispatch) {
       <label>Width <input data-width type="number" min="6" max="240"></label>
       <label>Depth <input data-height type="number" min="6" max="240"></label>
       <label>Snap <select data-snap><option value="0.25">¼″</option><option value="0.5">½″</option><option value="1">1″</option><option value="0.01">Off</option></select></label>
-      <button data-undo>Undo</button><button data-import>Import JSON</button><input type="file" accept=".json" hidden>
+      <button data-detach>Remove diagram</button><button data-undo>Undo</button><button data-import>Import JSON</button><input type="file" accept=".json" hidden>
       <button data-export>Export JSON</button><button data-use>Save &amp; use copy</button></div>
     <main><svg aria-label="Terrain canvas"></svg><aside>
       <h3>Add a piece</h3><div data-palette></div><h3>Selection</h3>
@@ -81,12 +86,14 @@ export function editBattlefield(state,dispatch) {
     svg.setAttribute('viewBox',[-1,-1,board.width+2,board.height+2].join(' '));
     const grid=`<defs><pattern id="edit-grid" width="1" height="1" patternUnits="userSpaceOnUse"><path d="M1 0H0V1" fill="none" stroke="#294353" stroke-width=".07"/></pattern></defs>
     <rect width="${board.width}" height="${board.height}" fill="url(#edit-grid)" stroke="#668399" stroke-width=".12"/>`;
-    svg.innerHTML=grid+items().map(p=>{
+    svg.innerHTML=diagramBackdrop(board)+grid+items().map(p=>{
       const color=({red:'#ee6a59',blue:'#599fff',green:'#42ce93',yellow:'#ffd174'})[p.color] || (p.isObjective?'#ff964a':'#8094a1');
       return `<polygon data-id="${p.id}" points="${p.polygon.map(v=>v.x+','+v.y).join(' ')}" fill="${color}" fill-opacity="${p.areaId?.length || p.category ? .78 : .24}" stroke="${selected===p.id?'#fff':color}" stroke-width=".14"/>`;
     }).join('')+(current()?.polygon.map((v,i)=>`<circle data-index="${i}" cx="${v.x}" cy="${v.y}" r=".24" fill="#fff" stroke="#16324a" stroke-width=".07"/>`).join('')||'');
   }
   function refresh() {
+    q('[data-detach]').hidden=!board.diagram;
+    for(const dim of ['width','height'])q('[data-'+dim+']').disabled=!!board.diagram;
     q('[data-name]').value=board.name;
     q('[data-width]').value=board.width;q('[data-height]').value=board.height;
     q('[data-undo]').disabled=!undo.length;
@@ -164,6 +171,10 @@ export function editBattlefield(state,dispatch) {
   };
   svg.onpointerup=svg.onpointercancel=()=>{drag=null;refresh();};
   list.onchange=()=>{selected=list.value;refresh();};
+  q('[data-detach]').onclick=()=>{
+    if(!confirm('Remove the image and use only traced geometry for line of sight? Check that walls and areas have been added first.'))return;
+    save();delete board.diagram;delete board.diagramOps;refresh();
+  };
   q('[data-undo]').onclick=()=>{if(undo.length){({board,selected}=undo.pop());refresh();}};
   q('[data-name]').oninput=e=>board.name=e.target.value;
   for(const k of ['width','height'])q('[data-'+k+']').onchange=e=>{save();board[k]=Math.min(240,Math.max(6,Number(e.target.value)));refresh();};

@@ -85,6 +85,9 @@ if (Test-Path $DistDir) {
     Remove-Item $DistDir -Recurse -Force
 }
 Copy-Item $AppDir $DistDir -Recurse
+$PreviewDir = Join-Path $DistDir 'scripts/layout-previews'
+New-Item -ItemType Directory -Path $PreviewDir -Force | Out-Null
+Copy-Item (Join-Path $PSScriptRoot 'layout-previews/hi-*.png') -Destination $PreviewDir
 
 Write-Host "  Output copied to: dist\" -ForegroundColor Green
 Write-Host ""

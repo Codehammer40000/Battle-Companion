@@ -107,6 +107,7 @@ export function applyLayoutTransform(layout, transform) {
 
   return {
     ...layout,
+    ...(layout.diagram?{diagramOps:[...(layout.diagramOps||[]),...ops]}:{}),
     width: size.width,
     height: size.height,
     deploymentZones: (layout.deploymentZones || []).map((z) => mapShape(z, baseW, baseH, ops)),

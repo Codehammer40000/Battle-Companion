@@ -76,7 +76,7 @@ export function checkAttack(state) {
     const nearest=Math.min(...pool.map(r=>r.distance));
     const candidates=pool.filter(r=>r.distance<=range+0.00001 && r.visible);
     const reason=!Number.isFinite(nearest)?'Check placement on the board':
-      !Number.isFinite(range)?'Unknown range':nearest>range+0.00001?'Out of range':'No clear line in range';
+      !Number.isFinite(range)?'Unknown range':nearest>range+0.00001?'Out of range':layout.diagram?'Diagram only — confirm line of sight manually':'No clear line in range';
     return {count:candidates.length,reason,nearest,range};
   };
 }
