@@ -2,6 +2,43 @@ import {downloadSnapshotJson} from './battleSession.js';
 import { getActiveBattleLayout } from './layouts.js';
 import { modelTouchesArea, buildMergedCentreAreaGroups } from './battleLos.js';
 
+// External reference directory only. Rows are the player's choice, columns the opponent's.
+const primaryChoices = ["Take and Hold","Purge the Foe","Reconnaissance","Priority Assets","Disruption"];
+const matchupLinks = [
+  [["Battlefield Dominance","take-and-hold/battlefield-dominance"],["Immovable Object","take-and-hold/immovable-object"],["Purge and Secure","take-and-hold/purge-and-secure"],["Inescapable Dominion","take-and-hold/inescapable-dominion"],["Determined Acquisition","take-and-hold/determined-acquisition"]],
+  [["Unstoppable Force","purge-the-foe/unstoppable-force"],["Meatgrinder","purge-the-foe/meatgrinder"],["Consecrate","purge-the-foe/consecrate"],["Destroyer's Wrath","purge-the-foe/destroyers-wrath"],["Punishment","purge-the-foe/punishment"]],
+  [["Reconnaissance Sweep","reconnaissance/reconnaissance-sweep"],["Triangulation","reconnaissance/triangulation"],["Gather Intel","reconnaissance/gather-intel"],["Search and Scour","reconnaissance/search-and-scour"],["Surveil the Foe","reconnaissance/surveil-the-foe"]],
+  [["Secure Asset","priority-assets/secure-asset"],["Vital Link","priority-assets/vital-link"],["Vanguard Operation","priority-assets/vanguard-operation"],["Sabotage","priority-assets/sabotage"],["Extract Relic","priority-assets/extract-relic"]],
+  [["Death Trap","disruption/death-trap"],["Delaying Action","disruption/delaying-action"],["Smoke and Mirrors","disruption/smoke-and-mirrors"],["Locate and Deny","disruption/locate-and-deny"],["Outmanoeuvre","disruption/outmanoeuvre"]]
+];
+const secondaryLinks = new Map([
+  ["A Grievous Blow",{"path":"secondary-missions/a-grievous-blow-defender","fixed":true}],
+  ["A Tempting Target",{"path":"secondary-missions/a-tempting-target-defender","fixed":false}],
+  ["Assassination",{"path":"secondary-missions/assassination-defender","fixed":true}],
+  ["Beacon",{"path":"secondary-missions/beacon-defender","fixed":false}],
+  ["Behind Enemy Lines",{"path":"secondary-missions/behind-enemy-lines-defender","fixed":false}],
+  ["Bring it Down",{"path":"secondary-missions/bring-it-down-defender","fixed":true}],
+  ["Burden of Trust",{"path":"secondary-missions/burden-of-trust-defender","fixed":false}],
+  ["Centre Ground",{"path":"secondary-missions/centre-ground-defender","fixed":false}],
+  ["Cleanse",{"path":"secondary-missions/cleanse-defender","fixed":false}],
+  ["Defend Stronghold",{"path":"secondary-missions/defend-stronghold-defender","fixed":false}],
+  ["Display of Might",{"path":"secondary-missions/display-of-might-defender","fixed":false}],
+  ["Engage on All Fronts",{"path":"secondary-missions/engage-on-all-fronts-defender","fixed":true}],
+  ["Forward Position",{"path":"secondary-missions/forward-position-defender","fixed":false}],
+  ["No Prisoners",{"path":"secondary-missions/no-prisoners-defender","fixed":false}],
+  ["Outflank",{"path":"secondary-missions/outflank-defender","fixed":false}],
+  ["Overwhelming Force",{"path":"secondary-missions/overwhelming-force-defender","fixed":false}],
+  ["Plunder",{"path":"secondary-missions/plunder-defender","fixed":false}],
+  ["Secure No Man's Land",{"path":"secondary-missions/secure-no-man-s-land-defender","fixed":false}]
+]);
+
+
+export function primaryReference(choices,side) {
+  const own=primaryChoices.indexOf(choices?.[side]);
+  const other=primaryChoices.indexOf(choices?.[side==='player1'?'player2':'player1']);
+  return matchupLinks[own]?.[other];
+}
+
 export function objectiveReadout(state) {
   const areas=getActiveBattleLayout(state.battleMap).terrainAreas.filter(a=>a.isObjective);
   const groups=buildMergedCentreAreaGroups(areas);
@@ -65,7 +102,38 @@ export function openMission(state,dispatch) {
   const header=node(dlg,'header');
   node(header,'h2','Mission control');
   button(header,'Done',()=>dlg.close());
-  node(dlg,'p','Primary mission and scoring conditions');
+  function reference(parent,label,path){
+    const link=node(parent,'a',label+' ↗');
+    link.href='https://gdmissions.app/11th/'+path;
+    link.target='_blank';
+    link.rel='noopener noreferrer';
+  }
+  const guide=node(dlg,'article');
+  node(guide,'strong','GDM 2026 · 11th edition');
+  reference(guide,'Primaries','primary-missions');
+  reference(guide,'Secondaries','secondary-missions');
+  node(dlg,'p','Choose both primaries to see each player’s mission. Links open GDM in a new tab. Check the card side and scoring limits there.');
+  const matchup=node(dlg,'section');
+  function showPair(){
+    matchup.replaceChildren();
+    players.forEach((side,i)=>{
+      const pane=node(matchup,'div');
+      const label=node(pane,'label','P'+(i+1)+' primary ');
+      const choice=node(label,'select');
+      choice.add(new Option('Custom / unset',''));
+      primaryChoices.forEach(name=>choice.add(new Option(name,name)));
+      choice.value=mission.choices?.[side]||'';
+      choice.onchange=()=>{
+        mission.choices={...mission.choices,[side]:choice.value};
+        showPair();
+        matchup.querySelectorAll('select')[i].focus();
+      };
+      const result=primaryReference(mission.choices,side);
+      if(result)reference(pane,result[0],'primary-missions/'+result[1]);
+    });
+  }
+  showPair();
+  node(dlg,'p','Primary notes and custom scoring conditions');
   const primary=node(dlg,'textarea');
   primary.value=mission.primary||'';
   primary.placeholder='Enter your mission, timing, limits and actions…';
@@ -74,7 +142,7 @@ export function openMission(state,dispatch) {
   const repaint=[];
   button(dlg,'Import mission pack',()=>file.click());
   button(dlg,'Export mission pack',()=>{
-    const pack={format:'companion-missions-v1',primary:primary.value};
+    const pack={format:'companion-missions-v1',primary:primary.value,choices:mission.choices};
     for(const side of players){
       const d=mission[side];
       pack[side]={mode:d?.mode || 'tactical',cards:d?[...d.hand,...d.pile,...d.discard]:(mission[side+'Draft']||'').split('\n').filter(Boolean)};
@@ -89,7 +157,9 @@ export function openMission(state,dispatch) {
         const d=pack[side];
         return !['fixed','tactical'].includes(d?.mode)||!Array.isArray(d.cards)||!d.cards.every(c=>typeof c==='string');
       }))throw Error('Use a mission pack exported by Battle Companion.');
-      if(!confirm('Replace both decks and primary rules? Tactical cards will be shuffled.'))return;
+      if(!confirm('Replace both decks and primary rules? Tactical cards will be shuffled.')){file.value='';return;}
+      mission.choices=Object.fromEntries(players.map(side=>[side,primaryChoices.includes(pack.choices?.[side])?pack.choices[side]:'']));
+      showPair();
       primary.value=pack.primary;
       for(const side of players){
         const d=pack[side],text=d.cards.join('\n');
@@ -104,19 +174,44 @@ export function openMission(state,dispatch) {
   const columns=node(dlg,'section');
   for (const side of players) {
     const col=node(columns,'div');
-    node(col,'h3',state[side].army?.name || state[side].name);
-    button(col,'Score primary',()=>award(side,'primary',primary.value.trim().slice(0,80)||'Primary'));
+    node(col,'h3','P'+(players.indexOf(side)+1)+' · '+(state[side].army?.name || state[side].name));
+    button(col,'Score primary',()=>award(side,'primary',primaryReference(mission.choices,side)?.[0]||mission.choices?.[side]||primary.value.trim().slice(0,80)||'Primary'));
     const box=node(col,'div');
     function paint() {
       box.replaceChildren();
       const deck=mission[side];
       if (!deck) {
+        const picker=node(box,'select');
+        picker.setAttribute('aria-label','Secondary reference for '+side);
+        picker.add(new Option('Select a GDM reference…',''));
+        for(const [name,info] of secondaryLinks){
+          picker.add(new Option(name+(info.fixed?' · Fixed':''),name));
+        }
+        const tools=node(box,'article');
+        picker.onchange=()=>{
+          tools.replaceChildren();
+          const name=picker.value, info=secondaryLinks.get(name);
+          if(!info)return;
+          reference(tools,'View defender card',info.path);
+          button(tools,'Add title',()=>{
+            const lines=input.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+            if(!lines.includes(name))lines.push(name);
+            input.value=lines.join('\n');
+            input.oninput();
+            picker.selectedIndex=0;
+            tools.replaceChildren();
+          });
+        };
         const input=node(box,'textarea');
         input.placeholder='One secondary per line. Enter your fixed choices or a complete tactical deck.';
         input.value=mission[side+'Draft'] || '';
         input.oninput=()=>mission[side+'Draft']=input.value;
         for (const mode of ['fixed','tactical']) button(box,mode==='fixed'?'Set fixed':'Shuffle tactical',()=>{
           if (!input.value.trim()) return input.focus();
+          const list=input.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+          const conflicts=list.filter(x=>secondaryLinks.get(x)?.fixed===false);
+          if(mode==='fixed' && conflicts.length && !confirm('GDM does not mark these titles as fixed: '+conflicts.join(', ')+'. Use custom choices anyway?'))return;
+          mission[side+'Draft']=input.value;
           mission[side]=newDeck(input.value,mode);
           paint();
         });
@@ -125,7 +220,9 @@ export function openMission(state,dispatch) {
       node(box,'p',deck.mode==='fixed'?'Fixed secondaries':'Tactical • '+deck.pile.length+' remaining');
       deck.hand.forEach((name,i)=>{
         const row=node(box,'article');
-        node(row,'strong',name);
+        const info=secondaryLinks.get(name);
+        if(info)reference(row,name+' · Defender',info.path);
+        else node(row,'strong',name);
         button(row,'Score',()=>{
           if (!award(side,'secondary',name))return;
           if(deck.mode==='tactical'){deck.discard.push(...deck.hand.splice(i,1));paint();}

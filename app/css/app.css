@@ -3698,3 +3698,9 @@ tr.weapon-row-selected td {
 .peer button:disabled {opacity:.42}
 .pro-context-hint select,.mission-sheet select {background:#112330;color:#e2f3ff;border:1px solid #426077;border-radius:5px;padding:5px}
 .mission-sheet article {flex-wrap:wrap}
+.mission-sheet a {color:#91dbff;text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}
+.mission-sheet a:hover {color:#ffd48b}
+.mission-sheet section>div {min-width:0}
+.mission-sheet section>div>a {display:block;margin-top:10px}
+.mission-sheet select {max-width:100%}
+.mission-sheet textarea {box-sizing:border-box}

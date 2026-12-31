@@ -4,7 +4,7 @@ import { buildBattleSnapshot } from '../app/js/battleSim/battleSession.js';
 import { getModelFootprint } from '../app/js/battleSim/battleMapState.js';
 import { buildGroupWoundBuckets, openBattleShockDicePanel, dicePanelReducer } from '../app/js/battleSim/attackSequence.js';
 import { checkAttack, gapInches, inSynapse } from '../app/js/battleSim/checks.js';
-import { newDeck } from '../app/js/battleSim/mission.js';
+import { newDeck, primaryReference } from '../app/js/battleSim/mission.js';
 import { remapMapEntities } from '../app/js/battleSim/layoutTransform.js';
 
 const store=new Map();
@@ -105,3 +105,16 @@ const spent=guideReducer(strat,use);
 assert.equal(spent.player1.score.cp,1);
 assert.equal(guideReducer(spent,{...use,type:'UNSPEND_STRATAGEM'}).player1.score.cp,2);
 console.log('Layout round trips, cover, ordered saves, FNP, movement, mission and CP tests passed');
+
+const options=['Take and Hold','Purge the Foe','Reconnaissance','Priority Assets','Disruption'];
+const paths=new Set();
+for(const player1 of options)for(const player2 of options){
+  const [title,path]=primaryReference({player1,player2},'player1');
+  assert.ok(title);
+  assert.match(path,/^[a-z-]+\/[a-z-]+$/);
+  assert.deepEqual(primaryReference({player1:player2,player2:player1},'player2'),[title,path]);
+  paths.add(path);
+}
+assert.equal(paths.size,25);
+assert.equal(primaryReference({},'player1'),undefined);
+assert.equal(primaryReference({player1:'Take and Hold',player2:'Disruption'},'player1')[0],'Determined Acquisition');
