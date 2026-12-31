@@ -1,0 +1,112 @@
+import { getActiveBattleLayout } from './layouts.js';
+import { computeBattleLos, sampleModelPerimeter } from './battleLos.js';
+
+// Perimeter to perimeter, in board inches. Curved hulls use a polygon approximation.
+function boundary(m) {
+  if (m.shape !== 'rect') return sampleModelPerimeter(m, 48);
+  const a = m.rotation * Math.PI/180;
+  return [[-1,-1],[1,-1],[1,1],[-1,1]].map(([x,y]) => ({
+    x:m.x+(x*m.widthIn*Math.cos(a)-y*m.lengthIn*Math.sin(a))/2,
+    y:m.y+(x*m.widthIn*Math.sin(a)+y*m.lengthIn*Math.cos(a))/2,
+  }));
+}
+
+function nearest(points, polygon) {
+  let d = Infinity;
+  for (const p of points) {
+    let inside = false;
+    for (let i=0;i<polygon.length;i++) {
+      const a=polygon[i], b=polygon[(i+1)%polygon.length];
+      const dx=b.x-a.x, dy=b.y-a.y;
+      const t=Math.min(1,Math.max(0,((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy||1)));
+      d=Math.min(d,Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy));
+      if ((a.y>p.y)!==(b.y>p.y) && p.x<a.x+dx*(p.y-a.y)/dy) inside=!inside;
+    }
+    if (inside) return 0;
+  }
+  return d;
+}
+
+export function gapInches(a,b) {
+  const round = m => !m.widthIn;
+  if (round(a) && round(b)) return Math.max(0,Math.hypot(a.x-b.x,a.y-b.y)-a.radiusIn-b.radiusIn);
+  if (round(a)) return Math.max(0,nearest([a],boundary(b))-a.radiusIn);
+  if (round(b)) return gapInches(b,a);
+  const x=boundary(a), y=boundary(b);
+  return Math.min(nearest(x,y),nearest(y,x));
+}
+
+function groupOnBoard(state,player,id) {
+  const map=state.battleMap.unitsOnMap;
+  return map[player+':'+id] || Object.values(map).find(e=>e.player===player && e.models.some(m=>m.unitId===id));
+}
+
+export function synapseSources(state,player) {
+  const army=state[player].army;
+  if (!army?.armyRules?.some(r=>r.name==='Synapse')) return [];
+  const ids=new Set(army.units.filter(u=>u.keywords.some(k=>/^synapse$/i.test(k))).map(u=>u.id));
+  const l=getActiveBattleLayout(state.battleMap);
+  return Object.values(state.battleMap.unitsOnMap).filter(e=>e.player===player)
+    .flatMap(e=>e.models).filter(m=>ids.has(m.unitId) && m.x>=0 && m.x<=l.width && m.y>=0 && m.y<=l.height);
+}
+
+export function inSynapse(state,player,id) {
+  const group=groupOnBoard(state,player,id);
+  return !!group && synapseSources(state,player).some(a=>group.models.some(b=>gapInches(a,b)<=6.00001));
+}
+
+export function checkAttack(state) {
+  const {active,target}=state.combat || {};
+  if (!active || !target) return null;
+  const a=groupOnBoard(state,active.player,active.unitId);
+  const t=groupOnBoard(state,target.player,target.unitId);
+  if (!a || !t) return null;
+  const melee=state.flow[state.stepIndex]?.phase==='fight';
+  const los=melee ? null : computeBattleLos(state,a.player+':'+a.unitId,t.player+':'+t.unitId);
+  const layout=getActiveBattleLayout(state.battleMap);
+  const inside=m=>m.x>=0 && m.x<=layout.width && m.y>=0 && m.y<=layout.height;
+  const enemies=t.models.filter(inside);
+  const rows=a.models.filter(inside).map(m=>({
+    id:m.unitId,visible:melee || los?.canSeeModelIds.includes(m.id),
+    distance:Math.min(...enemies.map(b=>gapInches(m,b))),
+  }));
+  return (id,weapon)=>{
+    const range=melee?2:parseFloat(weapon.range);
+    const pool=rows.filter(r=>r.id===id);
+    const nearest=Math.min(...pool.map(r=>r.distance));
+    const candidates=pool.filter(r=>r.distance<=range+0.00001 && r.visible);
+    const reason=!Number.isFinite(nearest)?'Check placement on the board':
+      !Number.isFinite(range)?'Unknown range':nearest>range+0.00001?'Out of range':'No clear line in range';
+    return {count:candidates.length,reason,nearest,range};
+  };
+}
+
+export function moveWarning(state,action) {
+  if (state.flow[state.stepIndex]?.phase!=='movement') return '';
+  const e=state.battleMap.unitsOnMap[action.unitKey];
+  if (!e) return '';
+  let excess=0;
+  for (const to of action.moves) {
+    const m=e.models.find(x=>x.id===to.id);
+    if (!m) continue;
+    const u=state[e.player].army.units.find(x=>x.id===m.unitId);
+    const limit=parseFloat(u?.stats.M);
+    if (Number.isFinite(limit)) excess=Math.max(excess, Math.hypot(to.x-m.x,to.y-m.y)-limit);
+  }
+  return excess>0.005 ? 'This drag exceeds normal movement by '+excess.toFixed(2)+'″. Allow an advance or exception?' : '';
+}
+
+// Check the whole unit on phase exit so individual drags may separate models temporarily.
+export function incoherentUnits(state) {
+  const step=state.flow[state.stepIndex];
+  if (!['movement','charge','fight'].includes(step?.phase)) return [];
+  const problems=[];
+  for (const e of Object.values(state.battleMap.unitsOnMap)) {
+    if (e.models.length<2 || (step.phase!=='fight' && e.player!==(step.player==='p1'?'player1':'player2'))) continue;
+    if (e.models.some(m=>{
+      const gaps=e.models.filter(other=>other!==m).map(other=>gapInches(m,other));
+      return Math.min(...gaps)>2.00001 || Math.max(...gaps)>9.00001;
+    })) problems.push(state[e.player].army?.units.find(u=>u.id===e.unitId)?.name || e.unitId);
+  }
+  return problems;
+}

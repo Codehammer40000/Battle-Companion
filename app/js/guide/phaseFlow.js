@@ -163,7 +163,7 @@ export function buildFullGuideFlow(player1Name, player2Name, firstPlayer = 'play
     turnLabel: 'Battle Complete',
   });
 
-  return flow;
+  return flow.map(step => ({ ...step, instance: step.round ? 'r'+step.round+'/'+step.id : step.id }));
 }
 
 export function getPhaseGroupLabel(step) {

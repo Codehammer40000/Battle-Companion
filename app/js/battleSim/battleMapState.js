@@ -19,9 +19,8 @@ export const FRAME_ASPECT = 1.5;
 export function baseMmToRadiusInches(baseMm) {
   const mm = Number(baseMm);
   if (!(mm > 0)) return null;
-  // Base size is diameter; marker uses radius. Clamp for clickability on the 60×44" board.
-  const radius = mm / 25.4 / 2;
-  return Math.max(0.28, Math.min(radius, 3));
+  // Base size is diameter; marker uses radius.
+  return mm / 50.8;
 }
 
 export function unitIsFrame(unit) {
@@ -116,6 +115,11 @@ export function getModelMarkerRadius(unit, role = 'standard') {
  * radiusIn is kept as an effective half-extent for range rings / LoS helpers.
  */
 export function getModelFootprint(unit, role = 'standard') {
+  const oval = (unit.baseLabel || unit.stats?.Base || '').match(/([\d.]+)\s*(?:mm)?\s*[x×]\s*([\d.]+)\s*mm/i);
+  if (oval && !unitIsFrame(unit)) {
+    const widthIn = Number(oval[2])/25.4, lengthIn = Number(oval[1])/25.4;
+    return {shape:'oval', widthIn, lengthIn, rotation:0, radiusIn:Math.max(widthIn,lengthIn)/2};
+  }
   if (unitIsFrame(unit)) {
     const { widthIn, lengthIn } = getFrameFootprintInches();
     return {

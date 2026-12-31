@@ -145,7 +145,9 @@ export function remapMapEntities(unitsOnMap, specialMarkers, boardWidth, boardHe
     }
     const models = (entry.models || []).map((m) => {
       const p = applyOpToPoint(m.x, m.y, boardWidth, boardHeight, op);
-      return { ...m, x: p.x, y: p.y };
+      const angle = Number(m.rotation) || 0;
+      const rotation = (360 + (op === 'rotate90' ? angle + 90 : -angle)) % 360;
+      return { ...m, x: p.x, y: p.y, rotation };
     });
     nextUnits[key] = { ...entry, models };
   }

@@ -3602,3 +3602,80 @@ tr.weapon-row-selected td {
     max-height: 55dvh;
   }
 }
+
+/* Battle Companion 2 • compact desktop table */
+:root {
+  --bg:#09121b; --surface:#101d29; --surface-2:#182a39; --surface-3:#223747;
+  --text:#f0f6fa; --text-dim:#bed1df; --muted:#98b2c4; --border:#294052;
+  --border-strong:#45647a; --gold:#efbd70; --blue:#79bdff; --green:#64dfaa;
+  --font-display:var(--font-ui); --radius:10px; --radius-sm:6px;
+}
+.pro-edition .sim-chrome.pro-chrome {background:#0d1823; padding:6px 12px;gap:5px;border-color:var(--border)}
+.pro-edition .sim-brand {font:800 13px var(--font-ui);letter-spacing:.11em;color:#ecf4fc}
+.pro-edition .sim-brand:before {content:'◈';color:var(--gold);margin-right:9px;font-size:19px;vertical-align:middle}
+.pro-edition-badge {background:#243848;color:#a7c8df;padding:4px 7px}
+.pro-edition .ui-btn,.mission-sheet button {background:#192d3d;border:1px solid #324c60;color:#dbeafa;font:600 12px var(--font-ui);border-radius:6px;padding:5px 10px;cursor:pointer}
+.pro-edition .ui-btn:hover,.mission-sheet button:hover {background:#2c465a;border-color:#80b8d8}
+.pro-edition .ui-btn[aria-pressed=true],.pro-edition .ui-btn.is-active {background:#133d43;border-color:#4dbaad;color:#96f6dc}
+.pro-edition .ui-btn.ui-btn-primary,.mission-sheet header button {background:#ecbc72;color:#20170c;border-color:#fed998}
+.pro-edition .ui-btn-danger {color:#ffad9c;background:#36252a}
+.pro-edition button:focus-visible {outline:2px solid #9bdef9;outline-offset:2px}
+.pro-edition .sim-chrome-scores {align-items:center;grid-template-columns:1fr minmax(210px,25%) 1fr}
+.pro-edition .score-player {background:#132534;border-radius:7px;padding:6px 10px;gap:4px}
+.pro-edition .score-left {border-left:3px solid #65b4ff}
+.pro-edition .score-right {border-right:3px solid #4fdfa7}
+.pro-edition .score-left .score-player-name {color:#8dccff}
+.pro-edition .score-right .score-player-name {color:#7deabd}
+.pro-edition .score-player-name {font:700 14px var(--font-ui)}
+.pro-edition .score-label {font-size:10px;letter-spacing:.1em}
+.pro-edition .score-center {align-self:center;padding:0}
+.pro-edition .turn-display {font:600 12px var(--font-ui);color:#b7cedf}
+.pro-edition .step-counter {color:var(--gold);font-weight:700;font-size:14px}
+.pro-edition .pro-context-bar,.pro-edition .pro-map-rail {padding:4px 10px;background:#101e2a;border-color:#253d50;gap:6px}
+.pro-edition .pro-context-hint {font-size:12px;min-width:0;color:#c2d8e6}
+.pro-edition .battle-map-layout-label select {background:#152736;color:#cee1ec}
+.pro-edition .sim-army-drawer,.pro-edition .map-datasheet-panel,.pro-edition .sim-pregame-inner {background:#0f1c28;border-color:#355264}
+.pro-edition .sim-pregame-inner {border-top:3px solid var(--gold);box-shadow:0 24px 80px #0009;padding:24px;max-height:100%;overflow:auto}
+.pro-edition .sim-pregame-inner h3 {font:700 24px var(--font-ui);color:#f2f8fc}
+.pro-edition .first-turn-btn {background:#162939}
+.pro-edition .first-turn-btn.selected {background:#15373d;border-color:#68d8c2}
+.armystat {color:#b2d9ee;font-size:13px;margin:8px 0}
+.armystat.over {color:#ffc187}
+.pro-edition .map-datasheet-panel {width:clamp(280px,23vw,360px)}
+.pro-edition .map-datasheet-panel .weapon-table td {font-size:12px}
+.pro-edition .sim-reminder-bar {max-height:135px;overflow:auto;background:#0e1c28}
+.board-focus .sim-chrome-scores,.board-focus .sim-army-drawer,.board-focus .map-datasheet-layer,.board-focus .sim-drawer-scrim,.board-focus .sim-reminder-bar {display:none!important}
+.board-focus [data-action=focus-map] {border-color:#efbd70;color:#efbd70}
+.mission-sheet {width:min(740px,94vw);max-height:88vh;overflow:auto;background:#101e2a;border:1px solid #446075;color:#e6f2ff;border-radius:14px;padding:24px;font:14px var(--font-ui)}
+.mission-sheet::backdrop {background:#03090fbc;backdrop-filter:blur(4px)}
+.mission-sheet header,.mission-sheet article {display:flex;justify-content:space-between;align-items:center;gap:10px}
+.mission-sheet h2,.mission-sheet h3 {margin:8px 0;color:#efbd70}
+.mission-sheet p {color:#b4cbdc;margin:10px 0;line-height:1.45}
+.mission-sheet textarea {background:#09141f;color:#edf6ff;display:block;padding:10px;min-height:80px;width:100%;font:14px var(--font-ui);border:1px solid #445c70;border-radius:6px}
+.mission-sheet section {display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(225px,1fr));margin:14px 0}
+.mission-sheet section>div {padding:12px;background:#192c3b;border-radius:10px;overflow-wrap:anywhere}
+.mission-sheet button,.mission-sheet article {margin:6px 5px 6px 0}
+@media(min-width:1160px) {
+  .pro-edition .score-player {display:grid;grid-template-columns:1fr auto;align-items:center}
+  .pro-edition .score-row {grid-column:2;grid-row:1/3;gap:6px}
+  .pro-edition .score-right .score-row {grid-column:1}
+  .pro-edition .score-right .score-player-actions,.pro-edition .score-right .score-player-name {grid-column:2;justify-content:flex-end}
+  .pro-edition .score-player-actions {gap:4px}
+  .pro-edition .score-player-actions .ui-btn {font-size:11px;padding:4px 6px}
+  .pro-edition .score-cell button {width:18px;height:22px}
+}
+@media(max-width:1159px) {
+  .pro-edition .pro-context-bar,.pro-edition .sim-chrome-tools,.pro-edition .pro-chrome-top {flex-wrap:wrap}
+  .pro-edition .pro-session-chip,.pro-edition .pro-map-rail-label {display:none}
+  .pro-edition .ui-btn {padding:4px 6px}
+}
+.mission-sheet {margin:auto}
+@media(min-width:1160px) {
+ .pro-edition .score-row {flex-wrap:nowrap;gap:4px}
+ .pro-edition .score-cell {min-width:0}
+ .pro-edition .score-controls {gap:2px}
+ .pro-edition .score-right {grid-template-columns:auto 1fr}
+ .pro-edition .score-total-cell {min-width:38px}
+ .pro-edition .score-player-name {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+ .pro-edition .score-right .score-player-name {text-align:right}
+}

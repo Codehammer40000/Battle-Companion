@@ -25,15 +25,15 @@ export function getPixelsPerInch() {
 function renderGrid(width, height) {
   const lines = [];
   for (let x = 0; x <= width; x++) {
-    const bold = x === 0 || x === width || x === width / 2;
+    const bold = x === 0 || x === width || x % 6 === 0;
     lines.push(
-      `<line x1="${toPx(x)}" y1="0" x2="${toPx(x)}" y2="${toPx(height)}" stroke="${bold ? '#555' : '#2a2a2a'}" stroke-width="${bold ? 2 : 1}" />`,
+      `<line x1="${toPx(x)}" y1="0" x2="${toPx(x)}" y2="${toPx(height)}" stroke="${bold ? '#354e5b' : '#1e323e'}" stroke-width="${bold ? 2 : 1}" />`,
     );
   }
   for (let y = 0; y <= height; y++) {
-    const bold = y === 0 || y === height || y === height / 2;
+    const bold = y === 0 || y === height || y % 6 === 0;
     lines.push(
-      `<line x1="0" y1="${toPx(y)}" x2="${toPx(width)}" y2="${toPx(y)}" stroke="${bold ? '#555' : '#2a2a2a'}" stroke-width="${bold ? 2 : 1}" />`,
+      `<line x1="0" y1="${toPx(y)}" x2="${toPx(width)}" y2="${toPx(y)}" stroke="${bold ? '#354e5b' : '#1e323e'}" stroke-width="${bold ? 2 : 1}" />`,
     );
   }
   return `<g class="map-grid">${lines.join('')}</g>`;
@@ -111,6 +111,7 @@ function renderMeasurements(measurements) {
 function radiusStroke(kind) {
   if (kind === 'move') return '#38bdf8';
   if (kind === 'charge') return '#fb923c';
+  if (kind === 'synapse') return '#c084fc';
   if (kind === 'engagement') return '#f87171';
   if (kind === 'pile') return '#c084fc';
   return '#fbbf24';
@@ -175,7 +176,7 @@ function renderModels(unitsOnMap, selectedUnitKey, selectedModelId, highlights =
         const isUnitSel = key === selectedUnitKey;
         const isModelSel = key === selectedUnitKey && m.id === selectedModelId;
         const fill = entry.player === 'player1' ? '#3b82f6' : '#22c55e';
-        const isRect = m.shape === 'rect' && m.widthIn > 0 && m.lengthIn > 0;
+        const isRect = ['oval','rect'].includes(m.shape) && m.widthIn > 0 && m.lengthIn > 0;
         const r = toPx(m.radiusIn);
         const cx = toPx(m.x);
         const cy = toPx(m.y);
@@ -186,6 +187,7 @@ function renderModels(unitsOnMap, selectedUnitKey, selectedModelId, highlights =
         let rings;
         if (isRect) {
           body = `<rect x="${-hw}" y="${-hl}" width="${hw * 2}" height="${hl * 2}" fill="${fill}" stroke="#0a0a0a" stroke-width="1.5" />`;
+          if (m.shape === 'oval') body = `<ellipse rx="${hw}" ry="${hl}" fill="${fill}" stroke="#060b11" stroke-width="1.5"/>`;
           // Nose mark so facing is obvious when rotating
           body += `<line x1="0" y1="${-hl}" x2="0" y2="${-hl + Math.min(hl * 0.35, toPx(0.45))}" stroke="#0a0a0a" stroke-width="2" pointer-events="none" />`;
           rings = [
@@ -262,7 +264,9 @@ export function renderMapSvg(state, options = {}) {
   const layout = getActiveBattleLayout(state.battleMap);
   const board = boardSizeForLayout(layout);
   const cam = state.battleMap?.camera || { x: 0, y: 0, zoom: 1 };
-  const pad = 8; // inches of off-board staging visible
+  const staging = Object.values(state.battleMap.unitsOnMap || {}).some(e => e.models.some(m =>
+    m.x < 0 || m.y < 0 || m.x > board.width || m.y > board.height));
+  const pad = !state.started || staging || state.flow[state.stepIndex]?.section === 'setup' ? 8 : 1; // inches of off-board staging visible
   const svgW = toPx(board.width + pad * 2);
   const svgH = toPx(board.height + pad * 2);
   const transform = `translate(${toPx(pad + (cam.x || 0))} ${toPx(pad + (cam.y || 0))}) scale(${cam.zoom || 1})`;
@@ -272,6 +276,7 @@ export function renderMapSvg(state, options = {}) {
   const selectedEntry = state.battleMap?.selectedUnitKey
     ? state.battleMap?.unitsOnMap?.[state.battleMap.selectedUnitKey]
     : null;
+  const hull=selectedEntry?.models.find(m=>m.id===state.battleMap.selectedModelId && m.shape==="rect");
   const selectedUnitName = (() => {
     if (!selectedEntry) return '';
     const army = state[selectedEntry.player]?.army;
@@ -286,7 +291,7 @@ export function renderMapSvg(state, options = {}) {
     <div class="battle-map-viewport" data-map-viewport="1">
       <div class="battle-map-toolbar pro-map-rail">
         <div class="pro-map-rail-group" data-rail="layout">
-          <span class="pro-map-rail-label">Mission</span>
+          <span class="pro-map-rail-label">Layout</span>
           <label class="battle-map-layout-label">
             <select data-action="set-map-layout" aria-label="Battle layout">
               ${(options.layouts || []).map((l) => `<option value="${esc(l.id)}" ${l.id === (state.battleMap?.layoutId || layout.id) ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}
@@ -302,7 +307,7 @@ export function renderMapSvg(state, options = {}) {
           <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="map-reset-camera" title="Reset camera">Reset</button>
         </div>
         <div class="pro-map-rail-group" data-rail="tools">
-          <span class="pro-map-rail-label">Tools</span>
+          ${hull?`<button class="ui-btn" data-action="calibrate">${hull.calibrated?'Hull':'Est. hull'} ${Number(hull.widthIn).toFixed(2)} × ${Number(hull.lengthIn).toFixed(2)}″</button>`:'<span class="pro-map-rail-label">Tools</span>'}
           <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="map-flip-horizontal" title="Mirror layout left/right">Flip</button>
           <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="map-rotate-90" title="Rotate layout 90° clockwise">Rotate</button>
           <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="map-reset-orientation" title="Reset flip/rotate" ${state.battleMap?.layoutTransform?.ops?.length ? '' : 'disabled'}>Orient</button>
@@ -323,9 +328,9 @@ export function renderMapSvg(state, options = {}) {
       <div class="battle-map-body">
         <div class="battle-map-canvas-wrap">
           <svg class="battle-map-svg" width="100%" height="100%" viewBox="0 0 ${svgW} ${svgH}" data-board-w="${board.width}" data-board-h="${board.height}" data-ppi="${PPI}" data-pad="${pad}">
-            <rect x="0" y="0" width="${svgW}" height="${svgH}" fill="#0c0c0c" />
+            <rect x="0" y="0" width="${svgW}" height="${svgH}" fill="#09121b" />
             <g class="battle-map-world" transform="${transform}">
-              <rect x="0" y="0" width="${toPx(board.width)}" height="${toPx(board.height)}" fill="#111" stroke="#666" stroke-width="2" />
+              <rect x="0" y="0" width="${toPx(board.width)}" height="${toPx(board.height)}" fill="#12212b" stroke="#63808c" stroke-width="2" />
               ${renderGrid(board.width, board.height)}
               ${renderDeploymentZones(layout.deploymentZones)}
               ${renderTerrainAreas(layout.terrainAreas)}
@@ -342,6 +347,9 @@ export function renderMapSvg(state, options = {}) {
               )}
               ${renderSpecialMarkers(state.battleMap?.specialMarkers, state.battleMap?.selectedModelId)}
               ${renderLos(state.battleMap?.losPreview)}
+              ${(options.control || []).map((o,i)=>`<g pointer-events="none" transform="translate(${toPx(o.x)} ${toPx(o.y)})">
+                <rect x="-33" y="-11" width="66" height="22" rx="5" fill="#071019" stroke="#a8b7c4"/>
+                <text text-anchor="middle" y="4" font-size="12" font-weight="bold" fill="white">O${i+1} <tspan fill="#86bfff">${o.player1}</tspan> / <tspan fill="#73efaa">${o.player2}</tspan></text></g>`).join('')}
             </g>
           </svg>
         </div>

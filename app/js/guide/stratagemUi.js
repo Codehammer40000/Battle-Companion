@@ -24,7 +24,7 @@ function renderPhasePips(phases) {
 }
 
 function renderStratagemCard(s, playerKey, state) {
-  const spent = !!state.stratagemSpent?.[playerKey]?.[s.id];
+  const spent = !!state.stratagemSpent?.[playerKey]?.[(state.flow[state.stepIndex]?.instance || 'setup') + ':' + s.id];
   const cp = state[playerKey]?.score?.cp ?? 0;
   const cost = Math.max(0, Number(s.cp) || 0);
   const canAfford = cp >= cost;
