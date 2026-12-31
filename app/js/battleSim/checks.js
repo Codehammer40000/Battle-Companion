@@ -91,9 +91,10 @@ export function moveWarning(state,action) {
     if (!m) continue;
     const u=state[e.player].army.units.find(x=>x.id===m.unitId);
     const limit=parseFloat(u?.stats.M);
-    if (Number.isFinite(limit)) excess=Math.max(excess, Math.hypot(to.x-m.x,to.y-m.y)-limit);
+    const used=m.moveKey===state.flow[state.stepIndex].instance ? m.moved : 0;
+    if (Number.isFinite(limit)) excess=Math.max(excess, used+Math.hypot(to.x-m.x,to.y-m.y)-limit);
   }
-  return excess>0.005 ? 'This drag exceeds normal movement by '+excess.toFixed(2)+'″. Allow an advance or exception?' : '';
+  return excess>0.005 ? 'This path exceeds normal movement by '+excess.toFixed(2)+'″. Allow an advance or exception?' : '';
 }
 
 // Check the whole unit on phase exit so individual drags may separate models temporarily.

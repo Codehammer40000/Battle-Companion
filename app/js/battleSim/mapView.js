@@ -291,7 +291,7 @@ export function renderMapSvg(state, options = {}) {
     <div class="battle-map-viewport" data-map-viewport="1">
       <div class="battle-map-toolbar pro-map-rail">
         <div class="pro-map-rail-group" data-rail="layout">
-          <span class="pro-map-rail-label">Layout</span>
+          <button class="ui-btn" data-action="edit-board">Edit board</button>
           <label class="battle-map-layout-label">
             <select data-action="set-map-layout" aria-label="Battle layout">
               ${(options.layouts || []).map((l) => `<option value="${esc(l.id)}" ${l.id === (state.battleMap?.layoutId || layout.id) ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}

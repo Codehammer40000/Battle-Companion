@@ -17,6 +17,7 @@ battleSim\layouts.js
 battleSim\battleLos.js
 battleSim\checks.js
 battleSim\mission.js
+battleSim\editor.js
 battleSim\mapView.js
 guide\phaseFlow.js
 guide\abilityMapper.js
@@ -30,6 +31,7 @@ guide\weaponUi.js
 guide\diceRollerUi.js
 guide\guideState.js
 battleSim\battleSession.js
+battleSim\peer.js
 battleSim\battleSimRender.js
 guideRender.js
 main.js

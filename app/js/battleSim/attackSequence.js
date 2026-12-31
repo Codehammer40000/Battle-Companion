@@ -138,7 +138,7 @@ export function buildAttackContext({
     sustainedExtraHits: 0,
     // Player toggles for situational keywords
     halfRange: !!halfRange,
-    heavyBonus: !!weaponAbilities.heavy,
+    heavyBonus: false,
     coverBonus: false,
     precisionTarget: false,
     lanceBonus: false,
@@ -272,6 +272,7 @@ function applySituationalContext(context) {
   }
   return {
     ...context,
+    needHit: skillForWeapon(context.weapon,context.kind) + (context.coverBonus && context.kind==='ranged' && !abilities.ignoresCover ? 1 : 0),
     modelCount: firers,
     weaponAbilities: abilities,
     damage,
@@ -516,9 +517,7 @@ function stageModifier(panel) {
   if (panel.stage === 'save') {
     // AP baked as profile modifier for armor; user can still nudge via panel.modifier overlay
     const base = panel.context?.saveProfile?.modifier || 0;
-    const cover =
-      panel.context?.coverBonus && !panel.context?.weaponAbilities?.ignoresCover ? 1 : 0;
-    return base + cover + (Number(panel.modifier) || 0);
+    return base + (Number(panel.modifier) || 0);
   }
   if (panel.stage === 'fnp') return Number(panel.modifier) || 0;
   return Number(panel.modifier) || 0;
@@ -690,6 +689,51 @@ function buildFnpPoolFromUnsaved(unsavedCount, damageStat) {
     for (let p = 0; p < d; p++) dice.push(createDie());
   }
   return { dice, perAttack, rawDamage: dice.length };
+}
+
+// Core 05.03–04. Keep the defender's remaining dice when changing save profiles.
+// Finish a model's damage prevention before checking the next result.
+function orderedSaves(panel, previous) {
+  const ctx=panel.context;
+  const work=previous ? structuredClone(previous) : {
+    queue:panel.pool.filter(d=>!d.removed).map(d=>d.value).sort((a,b)=>a-b),
+    models:buildGroupWoundBuckets(ctx.damageTargets), saved:0, failed:0,
+    modifier:panel.modifier||0, allocations:[], log:[]
+  };
+  if (!previous) for (let i=0;i<(ctx.pendingDevastating||0);i++)work.queue.push(null);
+  function damage(amount){
+    const m=work.models[0];
+    const applied=Math.min(m.wounds,amount);
+    m.wounds-=applied;
+    const found=work.allocations.find(a=>a.unitId===m.unitId);
+    if(found)found.woundsApplied+=applied;
+    else work.allocations.push({unitId:m.unitId,name:m.name,woundsApplied:applied});
+    work.log.push(m.name+' lost '+applied+'W ('+m.wounds+' left on model).');
+    if (!m.wounds) work.models.shift();
+  }
+  if(previous) damage(countPoolResults(panel.pool,ctx.fnp,panel.modifier||0,'fnp').fail);
+  while(work.models.length && work.queue.length){
+    const model=work.models[0];
+    const group=ctx.damageTargets.find(t=>t.unitId===model.unitId);
+    const stats=group.stats;
+    const face=work.queue.shift();
+    const save=resolveSaveProfile(stats.Sv,ctx.ap,stats.InSv);
+    const passed=face!==null && face>1 && ((face+save.ap+work.modifier>=save.sv) || (save.inv && face>=save.inv));
+    work.log.push(model.name+' • '+(face===null?'Devastating':face+' vs '+save.label)+(passed?' saved':' unsaved'));
+    if(passed){work.saved++;continue;}
+    work.failed++;
+    const points=rollDamageCharacteristic(ctx.damage);
+    const fnp=parseSkillValue(stats.FNP);
+    if(fnp && points) return withAnnotated({...panel,stage:'fnp',modifier:0,ordered:work,
+      context:{...ctx,fnp,targetName:model.name},pool:createDicePool(points),
+      log:[...panel.log.slice(0,previous ? -1 : undefined),model.name+' • prevent '+points+' damage on '+fnp+'+']});
+    damage(points);
+  }
+  const woundsApplied=work.allocations.reduce((s,a)=>s+a.woundsApplied,0);
+  return withAnnotated({...panel,ordered:null,stage:'done',pool:[],
+    summary:{...panel.summary,saved:work.saved,unsaved:work.failed,damageFelt:woundsApplied},
+    log:[...panel.log,...work.log],allocationLog:work.log,
+    applyResult:{woundsApplied,allocations:work.allocations,targetPlayer:ctx.targetPlayer,targetUnitId:ctx.targetUnitId}});
 }
 
 export function dicePanelReducer(panel, action) {
@@ -959,17 +1003,17 @@ export function dicePanelReducer(panel, action) {
         const firers = resolveFirers(panel.context || {});
         const baseAttacks = totalFromGatherPool(panel.pool, expr, firers);
         const ctx = applySituationalContext({ ...panel.context, modelCount: firers, pos: panel.pos });
-        const { total: attacks, notes } = computeExtraAttackNotes(ctx, baseAttacks);
+        const { notes } = computeExtraAttackNotes(ctx, baseAttacks);
         return startHitStage(
           {
             ...ctx,
-            attackCount: attacks,
+            attackCount: baseAttacks,
             _gatherLog: [
               ...(panel.log || []),
-              `A ${expr.label} = ${baseAttacks}${notes.length ? ` · ${notes.join(' · ')}` : ''} → ${attacks} attack${attacks === 1 ? '' : 's'}.`,
+              `A ${expr.label} = ${baseAttacks}${notes.length ? ` · ${notes.join(' · ')}` : ''} before bonuses.`,
             ],
           },
-          attacks,
+          baseAttacks,
         );
       }
 
@@ -1086,6 +1130,7 @@ export function dicePanelReducer(panel, action) {
             log: [...nextBase.log, 'No wounds remaining. No damage.'],
           });
         }
+        if (panel.context.damageTargets?.length>1 && panel.context.damageTargets.every(t=>t.stats)) return orderedSaves({...nextBase,pool:[]});
         if (panel.context.fnp) {
           const { dice, perAttack, rawDamage } = buildFnpPoolFromUnsaved(unsaved, panel.context.damage);
           return withAnnotated({
@@ -1104,6 +1149,7 @@ export function dicePanelReducer(panel, action) {
       }
 
       if (panel.stage === 'save') {
+        if (panel.context.damageTargets?.length>1 && panel.context.damageTargets.every(t=>t.stats)) return orderedSaves(panel);
         const need = panel.context.saveProfile?.need ?? panel.context.save;
         const mod = stageModifier(panel);
         const { success, fail } = countPoolResults(panel.pool, need, mod, 'save');
@@ -1147,6 +1193,7 @@ export function dicePanelReducer(panel, action) {
       }
 
       if (panel.stage === 'fnp') {
+        if (panel.ordered) return orderedSaves(panel,panel.ordered);
         const need = panel.context.fnp;
         const mod = Number(panel.modifier) || 0;
         const { fail, success, annotated } = countPoolResults(panel.pool, need, mod, 'fnp');

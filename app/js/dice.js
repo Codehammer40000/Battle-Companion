@@ -308,7 +308,7 @@ export function resolveSaveProfile(svRaw, apRaw, invRaw) {
   const sv = parseSkillValue(svRaw) || 4;
   const ap = parseStatNumber(apRaw, 0) || 0;
   const inv = invRaw ? parseSkillValue(invRaw) : null;
-  const armorEffectiveNeed = Math.min(6, Math.max(2, sv - ap));
+  const armorEffectiveNeed = Math.max(2, sv - ap);
   if (inv != null && inv > 0 && inv < armorEffectiveNeed) {
     return {
       using: 'invuln',

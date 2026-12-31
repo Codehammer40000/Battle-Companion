@@ -24,19 +24,17 @@ function renderPhasePips(phases) {
 }
 
 function renderStratagemCard(s, playerKey, state) {
-  const spent = !!state.stratagemSpent?.[playerKey]?.[(state.flow[state.stepIndex]?.instance || 'setup') + ':' + s.id];
+  const spent = state.stratagemSpent?.[playerKey]?.[(state.flow[state.stepIndex]?.instance || 'setup') + ':' + s.id];
   const cp = state[playerKey]?.score?.cp ?? 0;
   const cost = Math.max(0, Number(s.cp) || 0);
   const canAfford = cp >= cost;
   const phases = s.phases?.length
     ? `<div class="strat-card-phases">${s.phases.map((p) => `<span class="strat-phase-tag">${esc(p)}</span>`).join('')}</div>`
     : '';
-  const body = s.descriptionHtml
-    ? `<div class="strat-card-body">${s.descriptionHtml}</div>`
-    : `<div class="strat-card-body">${esc(s.descriptionText)}</div>`;
+  const body = `<div class="strat-card-body">${esc(s.descriptionText)}</div>`;
 
   const spendBtn = spent
-    ? `<button type="button" class="btn-small strat-spend-btn used" data-action="unspend-stratagem" data-player="${playerKey}" data-stratagem-id="${esc(s.id)}">Used · Undo (+${cost} CP)</button>`
+    ? `<button type="button" class="btn-small strat-spend-btn used" data-action="unspend-stratagem" data-player="${playerKey}" data-stratagem-id="${esc(s.id)}">Used · Undo (+${spent.cost ?? cost} CP)</button>`
     : `<button type="button" class="btn-small strat-spend-btn" data-action="spend-stratagem" data-player="${playerKey}" data-stratagem-id="${esc(s.id)}" ${canAfford ? '' : 'disabled'} title="${canAfford ? `Spend ${cost} CP` : 'Not enough CP'}">Spend ${cost} CP</button>`;
 
   return `
@@ -53,7 +51,8 @@ function renderStratagemCard(s, playerKey, state) {
       </div>
       ${phases}
       ${body}
-      <div class="strat-card-actions">${spendBtn}</div>
+      <div class="strat-card-actions">${spendBtn}
+        ${!spent && cost>0 && cp>=cost-1 ? `<button class="btn-small" data-action="spend-stratagem" data-discount="1" data-player="${playerKey}" data-stratagem-id="${esc(s.id)}" title="Apply an eligible 1CP discount, including an unnamed free-use ability">−1 CP rule · pay ${cost-1}</button>`:''}</div>
     </article>`;
 }
 
@@ -119,7 +118,7 @@ export function bindStratagemEvents(root, dispatch) {
 
   root.querySelectorAll('[data-action="spend-stratagem"]').forEach((btn) => {
     btn.addEventListener('click', () =>
-      dispatch({ type: 'SPEND_STRATAGEM', player: btn.dataset.player, stratagemId: btn.dataset.stratagemId }),
+      dispatch({ type: 'SPEND_STRATAGEM', discount:btn.dataset.discount==='1', player: btn.dataset.player, stratagemId: btn.dataset.stratagemId }),
     );
   });
 

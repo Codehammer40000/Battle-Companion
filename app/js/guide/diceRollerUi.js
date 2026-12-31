@@ -37,7 +37,7 @@ function stageTitle(panel) {
   return 'Dice';
 }
 
-function stageNeed(panel) {
+function trayStageNeed(panel) {
   if (panel.mode === 'battleshock') return panel.context?.need;
   if (panel.stage === 'gather') return null;
   if (panel.stage === 'hit') return panel.context?.needHit;
@@ -104,7 +104,7 @@ export function renderDiceRollerPanel(state) {
   const panel = state.dicePanel;
   if (!panel?.open) return '';
   const live = panel.live || {};
-  const need = stageNeed(panel);
+  const need = trayStageNeed(panel);
   const mod = Number(panel.modifier) || 0;
   const saveMod = panel.stage === 'save' ? (panel.context?.saveProfile?.modifier || 0) + mod : mod;
   const ctx = panel.context || {};
@@ -225,6 +225,7 @@ export function renderDiceRollerPanel(state) {
       advanceLabel = `Confirm ${n} attack${n === 1 ? '' : 's'} → Hit`;
     } else if (panel.stage === 'hit') advanceLabel = 'Keep hits → Wound';
     else if (panel.stage === 'wound') advanceLabel = 'Keep wounds → Save';
+    else if (panel.stage === 'save' && ctx.damageTargets?.length>1) advanceLabel='Resolve saves in order';
     else if (panel.stage === 'save') advanceLabel = ctx.fnp ? 'Failed saves → FNP' : 'Failed saves → Damage';
     else if (panel.stage === 'fnp') advanceLabel = 'Apply damage';
   }
@@ -252,15 +253,15 @@ export function renderDiceRollerPanel(state) {
       key: 'heavyBonus',
       label: ctx.heavyBonus ? 'Heavy +1 ON' : 'Heavy +1',
       active: !!ctx.heavyBonus,
-      title: 'Heavy: +1 to hit if eligible (stationary / unengaged)',
+      title: 'Heavy: +1 to hit if eligible (unengaged, not set up this turn and moved at most 3 inches)',
     });
   }
-  if (panel.mode === 'attack' && !ab.ignoresCover) {
+  if (panel.mode === 'attack' && ctx.kind==='ranged' && !ab.ignoresCover && ['hit','gather','weapon'].includes(panel.stage)) {
     optionBtns.push({
       key: 'coverBonus',
       label: ctx.coverBonus ? 'Cover ON' : 'Cover',
       active: !!ctx.coverBonus,
-      title: 'Benefit of Cover: +1 to armour save',
+      title: 'Cover worsens BS by 1 (13.08)',
     });
   }
   if (panel.mode === 'attack' && ab.ignoresCover) {
@@ -325,6 +326,7 @@ export function renderDiceRollerPanel(state) {
       </div>
       <div class="dice-panel-body">
         <div class="dice-rules-strip">${rulesStrip(panel)}</div>
+        ${panel.stage==='save' && ctx.damageTargets?.length>1 ? '<p>Rolls resolve lowest first. Preview uses the first group. Remaining saves follow the current model.</p>' : ''}
         ${weaponPicker}
         ${optionsHtml}
         ${
@@ -539,21 +541,13 @@ export function bindDiceRollerEvents(root, state, dispatch) {
           ? [{ unitId: r.targetUnitId, woundsApplied: r.woundsApplied, name: panel.context?.targetName }]
           : [];
     if (!allocations.length) return;
-    for (const a of allocations) {
-      dispatch({
-        type: 'ADJUST_UNIT_WOUNDS',
-        player: r.targetPlayer,
-        unitId: a.unitId,
-        delta: a.woundsApplied,
-      });
-    }
+    dispatch({type:'APPLY_ALLOCATION'});
     const detail = allocations.map((a) => `${a.woundsApplied}W → ${a.name || a.unitId}`).join('; ');
     dispatch({
       type: 'SHOW_TOAST',
       message: `Applied ${r.woundsApplied}W (${detail}).`,
       tone: 'warn',
     });
-    dispatch({ type: 'DICE_CLOSE' });
   });
   root.querySelector('[data-action="dice-resolve-sustained"]')?.addEventListener('click', () =>
     dispatch({ type: 'DICE_RESOLVE_SUSTAINED' }),

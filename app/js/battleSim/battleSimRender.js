@@ -1,3 +1,5 @@
+import { peerLabel } from './peer.js';
+import { editBattlefield } from "./editor.js";
 import { openMission, objectiveReadout } from './mission.js';
 import { synapseSources, checkAttack } from './checks.js';
 let showControl = false, showSynapse = false, moveUnitMode = false, showHints = false;
@@ -6,7 +8,7 @@ let showControl = false, showSynapse = false, moveUnitMode = false, showHints = 
  */
 
 import {
-  getCurrentStep,
+  getCurrentStep, combatSide,
   totalScore,
   isUnitDead,
   getUnitWoundsTaken,
@@ -269,14 +271,14 @@ function renderSessionPanel(state) {
       <div class="session-panel" role="dialog" aria-modal="true" aria-labelledby="session-panel-title">
         <div class="session-panel-header">
           <div>
-            <h2 id="session-panel-title">Snapshot exchange</h2>
+            <h2 id="session-panel-title">Snapshot exchange</h2><button class="ui-btn" data-action="link-settings">Connection settings</button>
             <p class="session-panel-meta">${esc(status)} · Pro Edition sync by snapshot</p>
           </div>
           <button type="button" class="unit-modal-close" data-action="close-session-panel" aria-label="Close">×</button>
         </div>
         <div class="session-panel-body">
           <p class="session-help">
-            Send the exported file to your opponent and import their latest turn here. Room codes label snapshots only. There is no live connection.
+            Send the exported file to your opponent and import their latest turn here. Room codes label snapshots only. For live play use Connection settings.
           </p>
           <label class="session-field">
             <span>Table name</span>
@@ -322,6 +324,10 @@ function renderSimChrome(state) {
       : 'Load armies to begin';
   const phaseLabel = state.started ? step?.label || '' : 'Pregame';
   let hint = phaseHint(state);
+  const move=state.battleMap.unitsOnMap[state.battleMap.selectedUnitKey]?.models.find(m=>m.id===state.battleMap.selectedModelId);
+  if(step?.phase==='movement' && move?.moveKey===step.instance)hint=move.moved.toFixed(2)+'″ moved this phase • remaining normal move shown';
+  const fight=state.battleMap.fight;
+  const fightStage=step?.instance && fight?.key===step.instance ? fight.stage : 'Pile in';
   const sw=state.battleMap?.selectedWeapon;
   let blocked=false;
   if (sw && state.combat?.active && state.combat?.target && step?.phase==='shooting') {
@@ -338,13 +344,14 @@ function renderSimChrome(state) {
       <div class="pro-chrome-top">
         <div class="pro-brand-block">
           <div class="sim-brand">Battle Companion</div>
-          <span class="pro-edition-badge">2.0 Beta</span>
+          <span class="pro-edition-badge">2.1 Beta</span>
         </div>
         <div class="pro-session-chip" title="Shared table session">
           <span class="pro-session-dot role-${esc(session.role || 'solo')}"></span>
           <span>${esc(sessionStatusLabel(session))}</span>
         </div>
         <div class="sim-chrome-tools">
+          <button class="ui-btn" data-action="link-table">${peerLabel()}</button>
           <button class="ui-btn" data-action="mission">Mission</button>
           <button class="ui-btn" data-action="undo" title="Undo last tracked action in this session">Undo</button>
           <button class="ui-btn" data-action="focus-map" title="Hide panels and expand the battlefield">${document.body.classList.contains('board-focus')?'Exit focus':'Focus'}</button>
@@ -406,7 +413,8 @@ function renderSimChrome(state) {
       </div>
       <div class="pro-context-bar">
         <span class="pro-context-label">Now</span>
-        <span class="pro-context-hint">${esc(hint)}</span>
+        <span class="pro-context-hint">${step?.phase==='fight' ? `<select aria-label="Fight step" data-fight-stage>${['Pile in','Fights First','Remaining fights','Consolidate','End fight'].map(t=>`<option ${t===fightStage?'selected':''}>${t}</option>`).join('')}</select>
+          <button class="ui-btn" data-action="fight-side">P${combatSide(state)==='player1'?1:2} acting · Switch</button>` : esc(hint)}</span>
         ${renderRollAttacksBtn(state,blocked)}
         ${renderChargeRollBtn(state)}
         <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="dice-open-generic" title="Ad hoc dice tray">Dice</button>
@@ -825,7 +833,7 @@ function getSelectedRadii(state) {
   const isShootStep = phase === 'shooting' || stepId.includes('-shoot');
   const isShootAction = isCombatActionStep(step) && isShootStep;
   const isFightAction = isCombatActionStep(step) && stepId.endsWith('-fight');
-  const stepPlayerKey = step?.player === 'p1' ? 'player1' : step?.player === 'p2' ? 'player2' : null;
+  const stepPlayerKey=combatSide(state);
 
   // Shoot/Fight: keep radii on the controlling (active) unit while clicking targets.
   // Move / charge / pile-in / consolidate: follow map selection (enemy radii OK).
@@ -866,7 +874,8 @@ function getSelectedRadii(state) {
       x: model.x,
       y: model.y,
       // Measure from base edge, not center
-      radius: parseMoveInches(moveUnit?.statsLine, moveUnit?.stats) + baseR,
+      radius: Math.max(0,parseMoveInches(moveUnit?.statsLine, moveUnit?.stats) -
+        (model.moveKey===step.instance ? model.moved : 0)) + baseR,
     });
   }
 
@@ -1248,6 +1257,15 @@ function bindBattleSimEvents(root, state, dispatch) {
     if (dims.length!==2 || !dims.every(n=>n>0 && n<=60)) return alert('Enter two positive inch measurements, e.g. 4 x 6.');
     dispatch({type:'SET_HULL',widthIn:dims[0],lengthIn:dims[1]});
   });
+  const stage=root.querySelector('[data-fight-stage]');
+  if(stage) {
+    const choose=side=>dispatch({type:'FIGHT_CHOICE',side,stage:stage.value});
+    stage.onchange=()=>choose(combatSide(state));
+    onTool('fight-side',()=>choose(combatSide(state)==='player1'?'player2':'player1'));
+  }
+  onTool('edit-board',()=>editBattlefield(state,dispatch));
+  onTool('link-table',()=>dispatch({type:'LINK_TABLE',pass:true}));
+  onTool('link-settings',()=>dispatch({type:'LINK_TABLE'}));
   onTool('mission',()=>openMission(state,dispatch));
   onTool('undo',()=>dispatch({type:'UNDO_ACTION'}));
   onTool('focus-map',()=>{

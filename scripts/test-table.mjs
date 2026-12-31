@@ -56,3 +56,52 @@ assert.deepEqual(buildGroupWoundBuckets([{...target,woundsTaken:4}]).map(m=>m.wo
 globalThis.localStorage.setItem=()=>{throw Error('quota')};
 assert.equal(guideReducer(board,{type:'SAVE'}).saveFailed,true);
 console.log(checks+' recovery cases passed, plus legacy saves, geometry, combat and storage checks');
+
+import {readBoardFile} from '../app/js/battleSim/editor.js';
+import {getAllLayouts} from '../app/js/battleSim/layouts.js';
+import {moveWarning,incoherentUnits} from '../app/js/battleSim/checks.js';
+import {resolveSaveProfile,createDie} from '../app/js/dice.js';
+import {buildAttackContext,openAttackDicePanel} from '../app/js/battleSim/attackSequence.js';
+for(const layout of getAllLayouts()) {
+  const copy=readBoardFile(JSON.parse(JSON.stringify(layout)));
+  assert.equal(copy.terrainAreas.length,layout.terrainAreas.length);
+  assert.equal(copy.terrainFeatures.length,layout.terrainFeatures.length);
+  for(const feature of copy.terrainFeatures)assert.ok(copy.terrainAreas.some(a=>a.id===feature.areaId));
+}
+assert.equal(resolveSaveProfile('5+','-3','6+').using,'invuln');
+const weapon={name:'Test',bs:'3+',s:'4',d:'1',a:'1',ap:0,keywords:''};
+const ctx=buildAttackContext({attackerUnit:{id:'a'},targetUnit:{id:'b',stats:{Sv:'4+'}},weapon});
+const hit=openAttackDicePanel(ctx,{deferRoll:false});
+const covered=dicePanelReducer(hit,{type:'DICE_SET_ATTACK_OPTION',key:'coverBonus',value:true});
+assert.equal(covered.context.needHit,4);
+assert.equal(covered.context.saveProfile.modifier,0);
+const damageTargets=[
+  {unitId:'b',stats:{Sv:'5+'},name:'Guard',woundsPerModel:1,woundCapacity:1},
+  {unitId:'c',stats:{Sv:'2+'},name:'Leader',woundsPerModel:3,woundCapacity:3,isCharacter:true}
+];
+const saves={...hit,stage:'save',pool:[createDie(3),createDie(1)],context:{...ctx,damageTargets}};
+const advance=panel=>dicePanelReducer(panel,{type:'DICE_ADVANCE_STAGE'});
+const result=advance(saves);
+assert.equal(result.summary.saved,1);
+assert.equal(result.applyResult.woundsApplied,1);
+assert.equal(result.applyResult.allocations[0].unitId,'b');
+damageTargets[0].stats.FNP='5+';
+const prevent=advance(saves);
+assert.equal(prevent.stage,'fnp');
+assert.equal(advance({...prevent,pool:[createDie(1)]}).summary.saved,1);
+const movement={...board,flow:[{instance:'r1/p1-mov',phase:'movement',player:'p1'}]};
+movement.player1.army.units[0].stats={M:'6"'};
+const move=x=>({type:'MAP_MOVE_MODELS',unitKey:'player1:a',moves:[{id:'m',x,y:10}]});
+const moved=guideReducer(movement,move(14));
+assert.equal(moveWarning(moved,move(12)),'');
+assert.ok(moveWarning(moved,move(11)));
+assert.deepEqual(incoherentUnits(moved),[]);
+const missionScore=guideReducer(board,{type:'SET_MISSION',mission:{},awards:[{player:'player1',field:'secondary',delta:4}]});
+assert.equal(missionScore.player1.score.secondary,4);
+const strat={...board,stratagems:{player1:[{id:'x',cp:2}]}};
+strat.player1.score.cp=2;
+const use={type:'SPEND_STRATAGEM',player:'player1',stratagemId:'x',discount:true};
+const spent=guideReducer(strat,use);
+assert.equal(spent.player1.score.cp,1);
+assert.equal(guideReducer(spent,{...use,type:'UNSPEND_STRATAGEM'}).player1.score.cp,2);
+console.log('Layout round trips, cover, ordered saves, FNP, movement, mission and CP tests passed');

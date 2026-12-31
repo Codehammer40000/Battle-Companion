@@ -783,8 +783,19 @@ export function guideReducer(state, action) {
       return { ...next, flow, stepIndex: preserveStepIndex(state, flow), cpAwarded: {} };
     }
 
-    case 'SET_MISSION':
-      return { ...state, mission: action.mission };
+    case 'SET_MISSION': {
+      let next={...state,mission:action.mission};
+      for(const award of action.awards||[]) {
+        next=guideReducer(next,{type:'ADJUST_SCORE',...award});
+      }
+      return next;
+    }
+    case 'FIGHT_CHOICE': {
+      const step=state.flow[state.stepIndex];
+      if(step?.phase!=='fight')return state;
+      const fight={key:step.instance,side:action.side,stage:action.stage};
+      return {...state,combat:null,dicePanel:null,battleMap:{...state.battleMap,fight,selectedWeapon:null,selectedUnitKey:null,selectedModelId:null}};
+    }
     case 'START_GAME': {
       const flow = rebuildFlow(state);
       let next = {
@@ -1064,6 +1075,7 @@ export function guideReducer(state, action) {
           name: u.name,
           woundsPerModel: getUnitWoundsPerModel(u),
           composition: u.modelComposition,
+          stats: u.stats,
           woundCapacity: capacity,
           woundsTaken: taken,
           isLeader,
@@ -1441,7 +1453,7 @@ export function guideReducer(state, action) {
       if (!strat) return state;
       const spentMap = state.stratagemSpent?.[player] || {};
       if (spentMap[usageKey]) return state;
-      const cost = Math.max(0, Number(strat.cp) || 0);
+      const cost = Math.max(0,(Number(strat.cp)||0)-(action.discount?1:0));
       const cp = state[player].score.cp;
       if (cp < cost) return state;
       return {
@@ -1453,7 +1465,7 @@ export function guideReducer(state, action) {
         stratagemSpent: {
           player1: { ...(state.stratagemSpent?.player1 || {}) },
           player2: { ...(state.stratagemSpent?.player2 || {}) },
-          [player]: { ...spentMap, [usageKey]: true },
+          [player]: { ...spentMap, [usageKey]: {cost} },
         },
       };
     }
@@ -1467,8 +1479,8 @@ export function guideReducer(state, action) {
       if (!strat) return state;
       const spentMap = { ...(state.stratagemSpent?.[player] || {}) };
       if (!spentMap[usageKey]) return state;
+      const cost = spentMap[usageKey].cost ?? Math.max(0, Number(strat.cp) || 0);
       delete spentMap[usageKey];
-      const cost = Math.max(0, Number(strat.cp) || 0);
       return {
         ...state,
         [player]: {
@@ -1587,7 +1599,7 @@ export function guideReducer(state, action) {
     case 'COMBAT_SELECT_ACTIVE': {
       const step = state.flow[state.stepIndex];
       if (!isCombatActionStep(step)) return state;
-      const player = step.player === 'p1' ? 'player1' : 'player2';
+      const player = combatSide(state);
       const unitId = action.unitId;
       if (!unitId) return state;
       const wasActive = state.combat?.active?.unitId;
@@ -1605,7 +1617,7 @@ export function guideReducer(state, action) {
     case 'COMBAT_SELECT_TARGET': {
       const step = state.flow[state.stepIndex];
       if (!isCombatActionStep(step)) return state;
-      const activePlayer = step.player === 'p1' ? 'player1' : 'player2';
+      const activePlayer = combatSide(state);
       const enemyPlayer = activePlayer === 'player1' ? 'player2' : 'player1';
       const unitId = action.unitId;
       if (!unitId) return state;
@@ -1620,6 +1632,16 @@ export function guideReducer(state, action) {
       };
     }
 
+    case 'APPLY_ALLOCATION': {
+      const result=state.dicePanel?.applyResult;
+      if (!result?.targetPlayer || !result.allocations?.length) return state;
+      let next=state;
+      for (const a of result.allocations) {
+        if (a.woundsApplied>0) next=guideReducer(next,{type:'ADJUST_UNIT_WOUNDS',exact:true,player:result.targetPlayer,unitId:a.unitId,delta:a.woundsApplied});
+      }
+      return {...next,dicePanel:null};
+    }
+
     case 'ADJUST_UNIT_WOUNDS': {
       const { player, unitId, delta } = action;
       const army = state[player]?.army;
@@ -1631,7 +1653,7 @@ export function guideReducer(state, action) {
       const group = getUnitGroupInfo(army, attachments, unitId);
       // Bodyguard first in group.unitIds; spill remaining positive damage to leaders after bodyguard is full
       const order =
-        deltaN > 0
+        deltaN > 0 && !action.exact
           ? group.unitIds
           : [unitId];
 
@@ -2030,7 +2052,7 @@ export function guideReducer(state, action) {
 
       const step = state.flow[state.stepIndex];
       const isCombat = isCombatActionStep(step) && entry;
-      const stepPlayer = step?.player === 'p1' ? 'player1' : 'player2';
+      const stepPlayer = combatSide(state);
       const combat = isCombat
         ? {
             active:
@@ -2118,7 +2140,7 @@ export function guideReducer(state, action) {
       let combat = state.combat;
       const step = getCurrentStep(state);
       if (selectedWeapon && isCombatActionStep(step) && action.player && action.unitId) {
-        const stepPlayer = step.player === 'p1' ? 'player1' : step.player === 'p2' ? 'player2' : null;
+        const stepPlayer = combatSide(state);
         if (!stepPlayer || action.player === stepPlayer) {
           combat = {
             active: { player: action.player, unitId: action.unitId },
@@ -2157,7 +2179,13 @@ export function guideReducer(state, action) {
       const moveMap = new Map((action.moves || []).map((m) => [m.id, m]));
       const models = entry.models.map((m) => {
         const next = moveMap.get(m.id);
-        return next ? { ...m, x: next.x, y: next.y } : m;
+        if (!next) return m;
+        const step=state.flow[state.stepIndex];
+        const travelled=step?.phase==='movement' ? {
+          moveKey:step.instance,
+          moved:(m.moveKey===step.instance?m.moved:0)+Math.hypot(m.x-next.x,m.y-next.y)
+        } : {};
+        return {...m,...travelled,x:next.x,y:next.y};
       });
       const next = {
         ...state,
@@ -2452,6 +2480,12 @@ export function guideReducer(state, action) {
     default:
       return state;
   }
+}
+
+export function combatSide(state){
+  const step=state.flow[state.stepIndex];
+  const fight=state.battleMap?.fight;
+  return step?.phase==='fight' && fight?.key===step.instance ? fight.side : flowPlayerToKey(step?.player);
 }
 
 export function getCurrentStep(state) {

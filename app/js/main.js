@@ -1,3 +1,4 @@
+import { acceptWindowLink, linkedViewer, linkTable, shareTurn, peerAction, publishTable } from './battleSim/peer.js';
 import { moveWarning, incoherentUnits } from './battleSim/checks.js';
 import { createInitialGuideState, guideReducer } from './guide/guideState.js';
 import { renderGuide } from './guideRender.js';
@@ -25,7 +26,6 @@ const CAMERA_ACTIONS = new Set(['MAP_ZOOM', 'MAP_SET_CAMERA', 'MAP_RESET_CAMERA'
 
 /** Frequent chrome updates that can patch the DOM instead of full remount. */
 const PATCH_ACTIONS = new Set([
-  'ADJUST_SCORE',
   'SHOW_REMINDER',
   'CLOSE_REMINDER',
   'SPEND_STRATAGEM',
@@ -39,10 +39,11 @@ try {
   state = guideReducer(state, { type: 'RESTORE' });
 
   const undo = [];
-  const tracked = /^(ADJUST_SCORE|TOGGLE_BATTLE_READY|ADJUST_UNIT_WOUNDS|TOGGLE_BATTLE_SHOCK|SET_MISSION|MAP_MOVE_MODELS|MAP_ROTATE_MODEL|MAP_DEPLOY_UNIT|MAP_WITHDRAW_UNIT|MAP_FLIP_HORIZONTAL|MAP_ROTATE_90|MAP_RESET_ORIENTATION|MAP_ADD_SPECIAL_MARKER|MAP_MOVE_SPECIAL|MAP_REMOVE_SPECIAL_MARKER|SPEND_STRATAGEM|UNSPEND_STRATAGEM|NEXT_STEP|PREV_STEP|GOTO_STEP|SET_MAP_LAYOUT|SET_LEADER_ATTACHMENT|TOGGLE_UNIT_DEAD|TOGGLE_UNIT_USED|SET_HULL|APPLY_CHARGE_ROLL)$/;
+  const tracked = /^(ADJUST_SCORE|FIGHT_CHOICE|TOGGLE_BATTLE_READY|ADJUST_UNIT_WOUNDS|TOGGLE_BATTLE_SHOCK|SET_MISSION|MAP_MOVE_MODELS|MAP_ROTATE_MODEL|MAP_DEPLOY_UNIT|MAP_WITHDRAW_UNIT|MAP_FLIP_HORIZONTAL|MAP_ROTATE_90|MAP_RESET_ORIENTATION|MAP_ADD_SPECIAL_MARKER|MAP_MOVE_SPECIAL|MAP_REMOVE_SPECIAL_MARKER|SPEND_STRATAGEM|UNSPEND_STRATAGEM|NEXT_STEP|PREV_STEP|GOTO_STEP|SET_MAP_LAYOUT|SET_LEADER_ATTACHMENT|TOGGLE_UNIT_DEAD|TOGGLE_UNIT_USED|SET_HULL|APPLY_CHARGE_ROLL)$/;
   let saveTimer = null;
 
   function flushSave() {
+    if (linkedViewer())return;
     if (saveTimer) {
       clearTimeout(saveTimer);
       saveTimer = null;
@@ -51,6 +52,7 @@ try {
   }
 
   function scheduleSave() {
+    if (linkedViewer())return;
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       saveTimer = null;
@@ -66,11 +68,41 @@ try {
 
   function dispatch(action) {
     if (action.type === 'SAVE') {
+      if (linkedViewer())return dispatch({type:'SHOW_TOAST',message:'The original window saves this table.',tone:'info'});
       flushSave();
       dispatch({type:'SHOW_TOAST',tone:state.saveFailed?'warn':'good',message:state.saveFailed?'Save failed. Export a snapshot from Table.':'Battle saved locally.'});
       return;
     }
 
+    if(action.type==='LINK_TABLE') {
+      if(action.pass && shareTurn())return;
+      linkTable(()=>state,(snapshot,write)=>{
+        // A draft from the previous handoff must not overwrite the next player's table.
+        for(const draft of document.querySelectorAll('dialog.mission-sheet:not(.peer)')){
+          draft.onclose=null;draft.remove();
+        }
+        const next=guideReducer(state,{type:'IMPORT_BATTLE_SNAPSHOT',snapshot});
+        if(next.toast?.tone==='warn')throw Error('Snapshot rejected');
+        next.battleMap.camera=state.battleMap.camera;
+        next.session=state.session;
+        next.toast=null;
+        state=next;
+        undo.length=0;
+        scheduleSave();
+        renderGuide(document.getElementById('root'),state,dispatch);
+        if(write)dispatch({type:'SHOW_TOAST',message:'You have control.',tone:'good'});
+      },message=>{
+        dispatch({type:'REFRESH_VIEW'});
+        if(message)dispatch({type:'SHOW_TOAST',message,tone:'info'});
+      },action.port);
+      return;
+    }
+    const route=peerAction(action);
+    if(route==='deny'){
+      renderGuide(document.getElementById('root'),state,dispatch);
+      dispatch({type:'SHOW_TOAST',message:'Ask for control or disconnect before changing this table.',tone:'warn'});
+      return;
+    }
     const previous=state;
     let exception='';
     if (action.type==='NEXT_STEP') {
@@ -110,6 +142,9 @@ try {
       }
       const changes=[];
       if (exception) changes.push(exception);
+      if (action.type==='SET_MISSION') for (const a of action.awards||[]) changes.push(a.reason);
+      if (action.type==='FIGHT_CHOICE') changes.push(action.stage+' • '+action.side);
+      if (action.type==='APPLY_ALLOCATION') changes.push('Damage • '+previous.dicePanel?.applyResult?.woundsApplied+'W');
       for (const side of ['player1','player2']) {
         for (const k of ['cp','primary','secondary','ready']) {
           const delta=(state[side].score[k]||0)-(previous[side].score[k]||0);
@@ -124,6 +159,7 @@ try {
       }
     }
 
+    if(route==='sync' && state!==previous)publishTable();
     if (action.type !== 'RESTORE' && action.type !== 'CLEAR_TOAST' && action.type !== 'SHOW_TOAST') {
       scheduleSave();
     }
@@ -199,6 +235,7 @@ try {
     }
   });
 
+  acceptWindowLink(dispatch);
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => renderGuide(document.getElementById('root'), state, dispatch));
   } else {
