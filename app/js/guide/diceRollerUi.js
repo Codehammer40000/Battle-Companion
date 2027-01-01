@@ -302,9 +302,9 @@ export function renderDiceRollerPanel(state) {
   if (panel.mode === 'attack' && ctx.kind==='ranged' && !ctx.indirect && !ab.ignoresCover && ['hit','gather','weapon'].includes(panel.stage)) {
     optionBtns.push({
       key: 'coverBonus',
-      label: ctx.coverBonus ? 'Cover ON' : 'Cover',
+      label: ctx.coverBonus ? (ctx.weapon?.areaCover?'Area cover ON':'Cover ON') : 'Cover',
       active: !!ctx.coverBonus,
-      title: 'Cover worsens BS by 1 (13.08)',
+      title: 'Cover worsens BS by 1 (13.08). Area cover is preselected for eligible models. Check partial visibility and special rules.',
     });
   }
   if (panel.mode === 'attack' && ab.ignoresCover) {

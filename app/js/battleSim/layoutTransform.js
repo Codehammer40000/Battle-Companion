@@ -107,6 +107,7 @@ export function applyLayoutTransform(layout, transform) {
 
   return {
     ...layout,
+    centreLine:mapPolygonThroughOps(layout.centreLine,baseW,baseH,ops),
     ...(layout.diagram?{diagramOps:[...(layout.diagramOps||[]),...ops]}:{}),
     width: size.width,
     height: size.height,

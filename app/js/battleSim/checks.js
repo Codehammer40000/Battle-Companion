@@ -1,5 +1,5 @@
 import { getActiveBattleLayout } from './layouts.js';
-import { computeBattleLos, sampleModelPerimeter } from './battleLos.js';
+import { computeBattleLos, sampleModelPerimeter, modelTouchesArea, losEntry } from './battleLos.js';
 
 // Perimeter to perimeter, in board inches. Curved hulls use a polygon approximation.
 function boundary(m) {
@@ -66,6 +66,14 @@ export function checkAttack(state) {
   const layout=getActiveBattleLayout(state.battleMap);
   const inside=m=>m.x>=0 && m.x<=layout.width && m.y>=0 && m.y<=layout.height;
   const enemies=t.models.filter(inside);
+  // 13.08: only preselect cover when every target qualifies from its footprint.
+  // Partial visibility, other sources and exceptions stay with the players.
+  const areaCover=!melee && !layout.diagram && enemies.length>0 && enemies.length===t.models.length &&
+    enemies.every(m=>{
+      const u=state[target.player].army?.units.find(u=>u.id===m.unitId);
+      return u?.keywords?.some(k=>/^(infantry|beasts|swarm)$/i.test(k)) &&
+        layout.terrainAreas.some(area=>modelTouchesArea(m,area));
+    });
   const rows=a.models.filter(inside).map(m=>({
     id:m.unitId,visible:melee || los?.canSeeModelIds.includes(m.id),
     distance:Math.min(...enemies.map(b=>gapInches(m,b))),
@@ -78,24 +86,38 @@ export function checkAttack(state) {
     const indirect=!melee && !candidates.length && /indirect fire/i.test(weapon.keywords||'') && nearest<=range;
     const reason=!Number.isFinite(nearest)?'Check placement on the board':
       !Number.isFinite(range)?'Unknown range':nearest>range+0.00001?'Out of range':layout.diagram?'Diagram only — confirm line of sight manually':'No clear line in range';
-    return {count:indirect?pool.filter(r=>r.distance<=range).length:candidates.length,indirect,reason,nearest,range};
+    return {areaCover,count:indirect?pool.filter(r=>r.distance<=range).length:candidates.length,indirect,reason,nearest,range};
   };
 }
 
 export function moveWarning(state,action) {
-  if (state.flow[state.stepIndex]?.phase!=='movement') return '';
+  const phase=state.flow[state.stepIndex]?.phase;
+  if (!['movement','charge','fight'].includes(phase)) return '';
   const e=state.battleMap.unitsOnMap[action.unitKey];
   if (!e) return '';
-  let excess=0;
+  let excess=0,wall=false;
+  const walls=getActiveBattleLayout(state.battleMap).terrainFeatures.filter(f=>
+    (f.solid||f.color==='green'||f.category==='dense') && (!f.heightIn||f.heightIn>2));
   for (const to of action.moves) {
     const m=e.models.find(x=>x.id===to.id);
     if (!m) continue;
     const u=state[e.player].army.units.find(x=>x.id===m.unitId);
+    if(walls.length && !wall && !u?.keywords?.some(k=>/^(infantry|beasts|swarm|mobile)$/i.test(k))){
+      const dx=to.x-m.x,dy=to.y-m.y;
+      if(Math.hypot(dx,dy)>.005){
+        const rays=[m,...sampleModelPerimeter(m,32)];
+        wall=walls.some(f=>rays.some(p=>losEntry(p,{x:p.x+dx,y:p.y+dy},f)<=1));
+      }
+    }
+    if(phase!=='movement')continue;
     const limit=parseFloat(u?.stats.M)+(e.advanceRound===state.flow[state.stepIndex].round?e.advanceInches||0:0);
     const used=m.moveKey===state.flow[state.stepIndex].instance ? m.moved : 0;
     if (Number.isFinite(limit)) excess=Math.max(excess, used+Math.hypot(to.x-m.x,to.y-m.y)-limit);
   }
-  return excess>0.005 ? 'This path exceeds normal movement by '+excess.toFixed(2)+'″. Allow an advance or exception?' : '';
+  const warnings=[];
+  if(wall)warnings.push('This path crosses a dense wall. Check the 2″ height limit, vertical travel or an applicable ability (13.06).');
+  if(excess>0.005)warnings.push('This path exceeds normal movement by '+excess.toFixed(2)+'″.');
+  return warnings.length?warnings.join(' ')+' Allow this move?':'';
 }
 
 // Check the whole unit on phase exit so individual drags may separate models temporarily.

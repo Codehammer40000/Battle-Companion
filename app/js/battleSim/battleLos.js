@@ -256,7 +256,7 @@ function losBoundary(shape) {
   return [{x,y},{x:x+w,y},{x:x+w,y:y+h},{x,y:y+h}];
 }
 
-function losEntry(from,to,shape) {
+export function losEntry(from,to,shape) {
   const b=shape.bounds;
   if(b && (Math.max(from.x,to.x)<b.x-.02 || Math.min(from.x,to.x)>b.x+b.w+.02 ||
     Math.max(from.y,to.y)<b.y-.02 || Math.min(from.y,to.y)>b.y+b.h+.02))return Infinity;

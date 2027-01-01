@@ -62,8 +62,8 @@ function renderDeploymentZones(zones) {
 function renderTerrainAreas(areas) {
   return (areas || [])
     .map((area) => {
-      const fill = area.isObjective ? 'rgba(249, 115, 22, 0.42)' : 'rgba(70, 70, 70, 0.5)';
-      const stroke = area.isObjective ? 'rgba(249, 115, 22, 0.95)' : 'rgba(130, 130, 130, 0.7)';
+      const fill = area.isObjective ? 'rgba(249, 115, 22, 0.42)' : 'rgba(130, 159, 177, 0.32)';
+      const stroke = area.isObjective ? 'rgba(249, 115, 22, 0.95)' : 'rgba(184, 202, 214, 0.79)';
       const width = area.isObjective ? '2.5' : '1.5';
       if (area.polygon?.length >= 3) {
         return `<polygon points="${polyPoints(area.polygon)}" fill="${fill}" stroke="${stroke}" stroke-width="${width}" />`;
@@ -78,7 +78,7 @@ function renderTerrainAreas(areas) {
 function renderTerrainFeatures(features) {
   return (features || [])
     .map((f) => {
-      const fill = f.color === 'green' ? 'rgba(22, 163, 74, 0.85)' : 'rgba(234, 179, 8, 0.75)';
+      const fill = f.color === 'green' ? 'rgb(55, 212, 141)' : 'rgb(255, 219, 83)';
       const stroke = f.color === 'green' ? '#15803d' : '#a16207';
       const attrs = `fill="${fill}" stroke="${stroke}" stroke-width="1" data-feature-id="${esc(f.id)}" data-solid="${f.solid ? '1' : '0'}"`;
       if (f.polygon?.length >= 3) {
@@ -300,6 +300,7 @@ export function renderMapSvg(state, options = {}) {
             </select>
           </label>
           ${orient}
+          ${layout.number && layout.pair ? '<span class="pro-map-rail-label" title="Image-derived geometry. Verify tight calls against the diagram.">Traced · 60 × 44″</span>':''}
           ${layout.diagram?'<strong style="color:#ffca82">Archive · estimated objectives · manual LoS</strong>':''}
         </div>
         <div class="pro-map-rail-group" data-rail="view">
@@ -336,6 +337,7 @@ export function renderMapSvg(state, options = {}) {
               ${diagramBackdrop(layout,PPI)}
               ${renderGrid(board.width, board.height)}
               ${renderDeploymentZones(layout.deploymentZones)}
+              ${layout.centreLine?.length===2 ? `<polyline class="table-divider" points="${polyPoints(layout.centreLine)}" fill="none" stroke="#eefaff" stroke-opacity=".8" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="1 7" pointer-events="none"/>` : ''}
               ${renderTerrainAreas(layout.terrainAreas)}
               ${renderTerrainFeatures(layout.terrainFeatures)}
               ${renderRadii(options.radii)}

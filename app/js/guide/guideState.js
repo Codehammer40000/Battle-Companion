@@ -1009,7 +1009,7 @@ export function guideReducer(state, action) {
           }
           const firers=single?equipped:Math.min(equipped,remaining,test?.count??Infinity);
           weapons.push({
-            ...w,shotKey,indirect:!!test?.indirect,
+            ...w,shotKey,indirect:!!test?.indirect,areaCover:!!test?.areaCover,
             s: boosted && Number(w.s) ? String(Number(w.s)+1) : w.s,
             count: firers,
             firers,
@@ -1125,6 +1125,7 @@ export function guideReducer(state, action) {
         targetModelCount,
       });
       context.unavailable=blocked;
+      context.coverBonus=!!context.weapon.areaCover && !context.weaponAbilities?.ignoresCover;
       context.indirect=!!context.weapon.indirect;
       return {...state,dicePanel:openAttackDicePanel(context,{deferRoll:true})};
     }

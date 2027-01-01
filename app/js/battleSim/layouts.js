@@ -3,6 +3,7 @@
  */
 
 import { pointInArea } from '../geometry.js';
+import { SEASON_LAYOUTS } from './layoutData/season.js';
 import { DIAGRAM_BOARDS } from './layoutData/diagrams.js';
 import { SEARCH_AND_DESTROY_LAYOUT } from './layoutData/searchAndDestroy.js';
 import { MEATGRINDER_1_LAYOUT } from './layoutData/meatgrinder1.js';
@@ -37,11 +38,14 @@ function linkLegacyFeatures(layout) {
     return matches.length===1?{...f,areaId:matches[0].id}:f;
   });
   const code=layout.source.match(/Rapid Ingress ([A-Z]{2}-[A-Z]{2}-[ABC])/)[1];
-  return {...layout,terrainFeatures,name:code+' · '+layout.name};
+  const [x,y]=({'DI-PF-A':[60,0],'PF-PF-B':[34,0],'PF-TH-A':[0,25],'PF-TH-C':[30,0],
+    'PA-PA-B':[45,0],'PA-TH-B':[30,0],'PA-PF-A':[0,22]})[code]||[30,0];
+  return {...layout,terrainFeatures,centreLine:[{x,y},{x:60-x,y:44-y}],name:code+' · '+layout.name+' (legacy)'};
 }
 
 export const BUILTIN_LAYOUTS = [
   BLANK_LAYOUT,
+  ...SEASON_LAYOUTS,
   ...[SEARCH_AND_DESTROY_LAYOUT,
   MEATGRINDER_1_LAYOUT,
   UNSTOPPABLE_FORCE_LAYOUT,

@@ -12,6 +12,7 @@ battleSim\layoutData\priorityAssetsVsPriorityAssetsB.js
 battleSim\layoutData\priorityAssetsVsTakeAndHoldB.js
 battleSim\layoutData\priorityAssetsVsPurgeTheFoeA.js
 battleSim\layoutData\diagrams.js
+battleSim\layoutData\season.js
 battleSim\layoutImport.js
 battleSim\layoutTransform.js
 battleSim\layouts.js

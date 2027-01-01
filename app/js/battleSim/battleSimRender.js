@@ -348,7 +348,7 @@ function renderSimChrome(state) {
       <div class="pro-chrome-top">
         <div class="pro-brand-block">
           <div class="sim-brand">Battle Companion</div>
-          <span class="pro-edition-badge">2.3 Beta</span>
+          <span class="pro-edition-badge">2.4 Beta</span>
         </div>
         <div class="pro-session-chip" title="Shared table session">
           <span class="pro-session-dot role-${esc(session.role || 'solo')}"></span>

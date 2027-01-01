@@ -97,7 +97,7 @@ export function openMission(state,dispatch) {
   }
   function button(parent,label,fn) {
     const b=node(parent,'button',label);
-    b.type='button'; b.onclick=fn;
+    b.type='button'; b.onclick=fn; return b;
   }
   const header=node(dlg,'header');
   node(header,'h2','Mission control');
@@ -137,19 +137,34 @@ export function openMission(state,dispatch) {
     if(pair.every(n=>primaryChoices.includes(n))){
       const route=pair.map(v=>v.toLowerCase().replaceAll(' ','-')).join('/');
       reference(layoutTools,'View layouts 1–3','layouts/'+route);
-      const codes=['TH','PF','RE','PA','DI'];
-      const tags=pair.map(n=>codes[primaryChoices.indexOf(n)]).sort().join('-');
-      const matches=BUILTIN_LAYOUTS.filter(l=>l.diagram
-        ? [...l.pair].sort().join('|')===[...pair].sort().join('|')
-        : l.source?.split(' ')[2]?.split('-').slice(0,2).sort().join('-')===tags);
-      if(matches.length){
-        node(layoutTools,'p','Local boards for this pairing · check orientation and revision against the reference. Diagrams require manual visibility checks.');
-        for(const l of matches)button(layoutTools,l.name,()=>{
-          if(!confirm('Apply mission settings and switch board? Existing models keep their coordinates.'))return;
-          dlg.addEventListener('close',()=>dispatch({type:'SET_MAP_LAYOUT',layoutId:l.id}),{once:true});
+      const matches=BUILTIN_LAYOUTS.filter(l=>l.number && l.pair && [...l.pair].sort().join('|')===[...pair].sort().join('|'));
+      node(layoutTools,'p','Choose a battlefield · 44 × 60″ · traced from diagrams. Verify close measurements.');
+      const row=node(layoutTools,'div');row.className='terrain-choices';
+      for(const l of matches){
+        const active=l.id===state.battleMap.layoutId;
+        const choice=button(row,(active?'Selected · ':'Layout ')+l.number+' · '+l.terrainAreas.filter(p=>p.isObjective).length+' objectives',()=>{
+          if(!active && Object.keys(state.battleMap.unitsOnMap).length && !confirm('Switch board? Existing models keep their coordinates.'))return;
+          if(!active)dlg.addEventListener('close',()=>dispatch({type:'SET_MAP_LAYOUT',layoutId:l.id}),{once:true});
           dlg.close();
         });
-      }else node(layoutTools,'p','No local board for this pairing. Use the reference above or import a board.');
+        choice.setAttribute('aria-pressed',String(active));
+        choice.title=l.name;
+        const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+        svg.setAttribute('viewBox','0 0 44 60');
+        svg.setAttribute('aria-hidden','true');
+        for(const p of [...l.deploymentZones,{polygon:l.centreLine},...l.terrainAreas,...l.terrainFeatures]){
+          const shape=document.createElementNS(svg.namespaceURI,p.id?'polygon':'polyline');
+          shape.setAttribute('points',p.polygon.map(v=>v.x+','+v.y).join(' '));
+          const color=({red:'#75383e',blue:'#214d80',green:'#37d48d',yellow:'#ffdb53'})[p.color]||(p.isObjective?'#c96928':'#576b79');
+          shape.setAttribute('fill',p.id?color:'none');
+          shape.setAttribute('stroke',p.id?color:'#fff');
+          shape.setAttribute('stroke-width',p.id?'.18':'.28');
+          if(!p.id)shape.setAttribute('stroke-dasharray','.5 .7');
+          svg.append(shape);
+        }
+        choice.prepend(svg);
+      }
+      node(layoutTools,'p','Red attacker · Blue defender · Orange objective · Grey footprint · Green dense wall · Yellow light obstacle · Dotted midline');
     }else reference(layoutTools,'Browse layouts','layouts');
   }
   showPair();

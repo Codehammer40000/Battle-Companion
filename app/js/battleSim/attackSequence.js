@@ -889,7 +889,7 @@ export function dicePanelReducer(panel, action) {
       const weaponAbilities = parseWeaponAbilities(weapon.keywords);
       const ctx = {
         ...panel.context,
-        indirect:!!weapon.indirect,spotted:false,halfRange:false,heavyBonus:false,lanceBonus:false,precisionTarget:false,coverBonus:false,
+        indirect:!!weapon.indirect,spotted:false,halfRange:false,heavyBonus:false,lanceBonus:false,precisionTarget:false,coverBonus:!!weapon.areaCover && !weaponAbilities.ignoresCover,
         attackerUnitId: weapon.unitId || panel.context.attackerUnitId,
         attackerName: weapon.unitName || panel.context.attackerName,
         weaponIndex: weapon.weaponIndex ?? Number(action.weaponIndex) ?? 0,

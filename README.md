@@ -5,7 +5,7 @@ A two-player tabletop companion for local and linked screens. Download **play.ht
 ## Start a match
 
 1. Load each player's New Recruit JSON. Check the totals, attached leaders and any limit warning. Reimport older rosters to get updated per-unit costs.
-2. Select **Layout**. Choose a built-in board or import a saved Rapid Ingress page with its terrain-data file. The blank board has no objectives.
+2. Open **Mission & terrain** and select both primaries. Pick one of the three previews for the pairing. Each of the 45 boards uses image-derived terrain on a 44 × 60 inch grid. Verify tight calls against the original diagrams. Legacy boards and archival diagrams remain available through the battlefield list. Choose a built-in board or import a saved Rapid Ingress page with its terrain-data file. The blank board has no objectives.
 3. Open **Mission**. Add primary rules and enter one secondary card per line per side. Choose fixed or shuffled tactical. Draw and discard manually. Close with **Done** to commit. Both hands are visible. Export a reusable pack to share the same setup. The official mission deck is not included.
 4. Choose first player, begin and deploy. Staged models start outside the board. Drag one model, right-drag its group or switch the drag mode. Select a rectangular vehicle and click **Est. hull** to enter measured inches. Dimensions apply to the current placement.
 5. Use **Rules** for reminders, **OC** for terrain objective totals, **Synapse** for source ranges and **Focus** to hide panels. Use the score controls after checking mission timing. Ready adds 10 separately from primary.

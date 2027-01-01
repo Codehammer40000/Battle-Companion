@@ -24,6 +24,8 @@ export function readBoardFile(data) {
     board.diagram=data.diagram;
     board.diagramOps=Array.isArray(data.diagramOps)?data.diagramOps.filter(op=>['flipH','rotate90'].includes(op)):[];
   }
+  if(Array.isArray(data.centreLine)&&data.centreLine.length===2&&data.centreLine.every(p=>Number.isFinite(p?.x)&&Number.isFinite(p?.y)))
+    board.centreLine=data.centreLine.map(({x,y})=>({x,y}));
   const ids=new Map();
   for (const layer of layers) {
     if (!Array.isArray(data[layer]) || data[layer].length>500) throw Error('Invalid board layer.');
@@ -86,7 +88,7 @@ export function editBattlefield(state,dispatch) {
     svg.setAttribute('viewBox',[-1,-1,board.width+2,board.height+2].join(' '));
     const grid=`<defs><pattern id="edit-grid" width="1" height="1" patternUnits="userSpaceOnUse"><path d="M1 0H0V1" fill="none" stroke="#294353" stroke-width=".07"/></pattern></defs>
     <rect width="${board.width}" height="${board.height}" fill="url(#edit-grid)" stroke="#668399" stroke-width=".12"/>`;
-    svg.innerHTML=diagramBackdrop(board)+grid+items().map(p=>{
+    svg.innerHTML=diagramBackdrop(board)+grid+(board.centreLine?`<polyline points="${board.centreLine.map(v=>v.x+','+v.y).join(' ')}" stroke="#ccdeea" stroke-width=".16" stroke-dasharray=".2 .6" pointer-events="none"/>`:'')+items().map(p=>{
       const color=({red:'#ee6a59',blue:'#599fff',green:'#42ce93',yellow:'#ffd174'})[p.color] || (p.isObjective?'#ff964a':'#8094a1');
       return `<polygon data-id="${p.id}" points="${p.polygon.map(v=>v.x+','+v.y).join(' ')}" fill="${color}" fill-opacity="${p.areaId?.length || p.category ? .78 : .24}" stroke="${selected===p.id?'#fff':color}" stroke-width=".14"/>`;
     }).join('')+(current()?.polygon.map((v,i)=>`<circle data-index="${i}" cx="${v.x}" cy="${v.y}" r=".24" fill="#fff" stroke="#16324a" stroke-width=".07"/>`).join('')||'');
@@ -177,7 +179,11 @@ export function editBattlefield(state,dispatch) {
   };
   q('[data-undo]').onclick=()=>{if(undo.length){({board,selected}=undo.pop());refresh();}};
   q('[data-name]').oninput=e=>board.name=e.target.value;
-  for(const k of ['width','height'])q('[data-'+k+']').onchange=e=>{save();board[k]=Math.min(240,Math.max(6,Number(e.target.value)));refresh();};
+  for(const k of ['width','height'])q('[data-'+k+']').onchange=e=>{save();
+    const old=board[k],axis=k==='width'?'x':'y';
+    board[k]=Math.min(240,Math.max(6,Number(e.target.value)));
+    for(const p of board.centreLine||[])p[axis]*=board[k]/old;
+    refresh();};
   q('[data-close]').onclick=()=>dialog.close();
   q('[data-import]').onclick=()=>q('[type=file]').click();
   q('[type=file]').onchange=async e=>{

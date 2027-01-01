@@ -152,8 +152,8 @@ for(const board of BUILTIN_LAYOUTS.slice(1)){
     }
   }
 }
-assert.equal(checked,210);
-console.log('210 feature links, transformed boards, 12 diagrams and footprint vs wall tests passed');
+assert.equal(checked,1488);
+console.log('1488 feature links, transformed boards, 12 diagrams and footprint vs wall tests passed');
 
 let free=guideReducer(createInitialGuideState(),{type:'DICE_OPEN_GENERIC'});
 const freeAction=action=>{free=guideReducer(free,action);return free.dicePanel};
@@ -183,3 +183,36 @@ assert.deepEqual(weapons.rangedWeapons.map(w=>w.count),[1,5]);
 assert.equal(extraAttacksFromAbilities({blast:2},{firers:2,targetModels:11}).extra,8);
 assert.equal(countPoolResults([1,2,3,4,5,6].map(n=>createDie(n)),2,1,'test',null,6).success,1);
 console.log('Melee selection, equipment counts, Blast and indirect hit floor passed');
+
+const season=BUILTIN_LAYOUTS.filter(l=>l.number && l.pair);
+assert.equal(season.length,45);
+assert.equal(new Set(season.map(l=>l.id)).size,45);
+for(const l of season){
+  assert.deepEqual(season.filter(x=>x.pair.join()===l.pair.join()).map(x=>x.number),[1,2,3]);
+  const objectives=l.terrainAreas.filter(a=>a.isObjective);
+  for(const type of ['home','expansion'])assert.equal(objectives.filter(a=>a.objectiveType===type).length,2);
+  assert.ok([1,2].includes(objectives.filter(a=>a.objectiveType==='centre').length));
+  assert.ok([...buildMergedCentreAreaGroups(objectives).values()].every(s=>s.size===1));
+  assert.deepEqual(l.deploymentZones.map(z=>z.role),['attacker','defender']);
+  for(const area of l.terrainAreas)assert.ok(l.terrainFeatures.some(f=>f.areaId===area.id));
+  for(const item of [...l.terrainAreas,...l.terrainFeatures])assert.ok(item.polygon.every(p=>p.x>=0 && p.y>=0 && p.x<=44 && p.y<=60));
+  const copy=readBoardFile(applyLayoutTransform(l,{ops:['rotate90','flipH']}));
+  assert.deepEqual(copy.centreLine,l.centreLine.map(({x,y})=>({x:y,y:x})));
+}
+const probe=structuredClone(board);
+probe.player2.army={units:[{id:'b',keywords:['Infantry']}]};
+probe.battleMap.layoutId='test-area';
+const barrier={color:'green',bounds:{x:12,y:8,w:.5,h:4},areaId:'ruin'};
+probe.battleMap.embedded={id:'test-area',width:44,height:60,
+  terrainAreas:[{id:'ruin',bounds:{x:11,y:8,w:6,h:4}}],terrainFeatures:[barrier]};
+assert.equal(checkAttack(probe)('a',{range:'6"'}).areaCover,true);
+probe.player2.army.units[0].keywords=['Vehicle'];
+assert.equal(checkAttack(probe)('a',{range:'6"'}).areaCover,false);
+probe.flow=movement.flow;
+assert.match(moveWarning(probe,move(14)),/dense wall/);
+probe.player1.army.units[0].keywords=['Infantry'];
+assert.equal(moveWarning(probe,move(14)),'');
+probe.player1.army.units[0].keywords=['Vehicle'];
+barrier.color='yellow';
+assert.equal(moveWarning(probe,move(14)),'');
+console.log('15 matchup sets, objective footprints, editor transforms, movement and area cover passed');

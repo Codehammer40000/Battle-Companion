@@ -3866,3 +3866,8 @@ button:disabled {opacity:.5;cursor:not-allowed}
 .charge-targets label:has(:disabled) {opacity:.6}
 .charge-targets span {margin-left:auto}
 @media(max-width:720px){.pro-edition .roll-console{max-height:calc(100dvh - 16px)}.roll-progress span{font-size:10px}.roll-console .dice-panel-body{padding:9px}}
+
+.terrain-choices {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}
+.mission-sheet .terrain-choices button {display:grid;justify-items:center;align-content:start;gap:8px;margin:0;white-space:normal;padding:8px;font-size:12px}
+.terrain-choices svg {width:100%;height:clamp(100px,22vh,205px);background:#0a1825;border-radius:4px}
+.mission-sheet .terrain-choices button[aria-pressed=true],.mission-sheet .terrain-choices button:hover {border-color:#ffa861;color:#ffd7ab;background:#342718}
