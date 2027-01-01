@@ -1,4 +1,4 @@
-# Battle Companion 2.4.1 • tabletop beta
+# Battle Companion 2.5 • tabletop beta
 
 A two-player tabletop companion for local and linked screens. Download **play.html** from the development branch and open it in a desktop browser. The file contains the board and scripts. Keep the same file location and browser for local saves.
 
@@ -17,6 +17,14 @@ A two-player tabletop companion for local and linked screens. Download **play.ht
 - In Charge, select targets before rolling. Move the models and confirm the charge. Cancelling after rolling restores positions and spends the attempt.
 - Minimize the tray to inspect the board. Select matching dice by value or select failures to reroll. Apply damage before leaving the attack. Use the free roller for exceptions.
 - For matches started on older versions, import the original JSON in a new match to refresh weapon quantities. Existing saves retain imported data.
+
+## Out-of-phase actions
+
+Use **React** before leaving the current phase. The opponent is selected by default. Select a rule and reacting unit, then activate. The battle guide stays on the original phase. **Cancel reaction** restores CP before any roll. After rolling, close the tray or apply the result and choose **End reaction**.
+
+- At the end of enemy Movement, **Fire Overwatch** costs 1 CP. Pick one visible, unengaged enemy within 24″ on the map. Resolve each eligible weapon against that unit. Hit rolls need natural sixes and cannot be rerolled. Torrent skips the hit roll. Do not start another action with that unit this phase.
+- At the end of enemy Charge, **Leap to Defend** costs 1 CP and uses completed charge moves recorded this phase. **Into the Fray** costs 2 CP and caps the modified distance at 6″. Select reachable targets, move, then finish the charge.
+- For another ability, choose **Other rule** and the permitted action. Apply its cost and special conditions manually. Players confirm timing, discounts and conflicts with other stratagems on the same unit. Only one reaction can be active at once.
 
 ## Recovery
 

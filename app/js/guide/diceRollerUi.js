@@ -1,4 +1,4 @@
-import { chargeDistances } from '../battleSim/checks.js';
+import { eligibleChargeTargets } from '../battleSim/checks.js';
 let rollerMinimized=false;
 
 function rollProgress(panel){
@@ -40,7 +40,7 @@ function dieClass(d) {
 function stageTitle(panel) {
   if (panel.mode === 'battleshock') return 'Battle-shock test';
   if (panel.mode === 'advance') return 'Advance roll';
-  if (panel.mode === 'charge') return 'Charge roll (2D6)';
+  if (panel.mode === 'charge') return panel.context?.cap ? 'Into the Fray · 2D6' : 'Charge roll (2D6)';
   if (panel.mode === 'generic') return panel.context?.label || 'Ad hoc dice';
   if (panel.stage === 'weapon') return 'Select weapon';
   if (panel.stage === 'gather') {
@@ -68,7 +68,7 @@ function trayStageNeed(panel) {
 
 function rulesStrip(panel) {
   if (panel.mode === 'charge') {
-    return `<span>2D6 charge roll</span><span>Total = charge move (M) this phase</span><span>Must end in Engagement Range</span><span>Tap dice to select</span>`;
+    return `<span>2D6 charge roll</span><span>${panel.context.cap?'6″ maximum after modifiers':'Apply any charge modifier'}</span><span>Must end in Engagement Range</span><span>Tap dice to select</span>`;
   }
   if (panel.stage === 'gather') {
     const expr = panel.context?.attackExpr;
@@ -130,7 +130,7 @@ export function renderDiceRollerPanel(state) {
 
   const free=panel.mode==='generic';
   const charge=panel.mode==='charge';
-  const targets=charge?chargeDistances(state,state.battleMap.unitsOnMap[ctx.unitKey]).filter(t=>t.distance<=12.00001):[];
+  const targets=charge?eligibleChargeTargets(state,state.battleMap.unitsOnMap[ctx.unitKey]).filter(t=>t.distance<=12.00001):[];
   const reachable=targets.filter(t=>t.distance<=live.chargeInches+.00001);
   const chargeList=charge?`<fieldset class="charge-targets"><legend>Choose charge targets · ${live.chargeInches}″ maximum</legend>
     ${targets.map(t=>`<label><input type="checkbox" data-charge-to value="${esc(t.key)}" ${reachable.includes(t)?(t===reachable[0]?'checked':''):'disabled'}>
@@ -275,8 +275,7 @@ export function renderDiceRollerPanel(state) {
     panel.stage !== 'weapon' &&
     panel.stage !== 'gather' &&
     panel.mode !== 'battleshock' &&
-    panel.mode !== 'advance' &&
-    panel.mode !== 'charge';
+    panel.mode !== 'advance';
 
   const ab = ctx.weaponAbilities || {};
   const optionBtns = [];
@@ -291,7 +290,7 @@ export function renderDiceRollerPanel(state) {
         : `Melta ${ab.melta} — set before rolling attacks`,
     });
   }
-  if (panel.mode === 'attack' && ab.heavy) {
+  if (panel.mode === 'attack' && !ctx.snapShot && ab.heavy) {
     optionBtns.push({
       key: 'heavyBonus',
       label: ctx.heavyBonus ? 'Heavy +1 ON' : 'Heavy +1',
@@ -299,7 +298,7 @@ export function renderDiceRollerPanel(state) {
       title: 'Heavy: +1 to hit if eligible (unengaged, not set up this turn and moved at most 3 inches)',
     });
   }
-  if (panel.mode === 'attack' && ctx.kind==='ranged' && !ctx.indirect && !ab.ignoresCover && ['hit','gather','weapon'].includes(panel.stage)) {
+  if (panel.mode === 'attack' && ctx.kind==='ranged' && !ctx.snapShot && !ctx.indirect && !ab.ignoresCover && ['hit','gather','weapon'].includes(panel.stage)) {
     optionBtns.push({
       key: 'coverBonus',
       label: ctx.coverBonus ? (ctx.weapon?.areaCover?'Area cover ON':'Cover ON') : 'Cover',
@@ -376,9 +375,10 @@ export function renderDiceRollerPanel(state) {
         ${panel.stage==='save' && ctx.damageTargets?.length>1 ? '<p>Rolls resolve lowest first. Preview uses the first group. Remaining saves follow the current model.</p>' : ''}
         ${weaponPicker}
         ${optionsHtml}
+        ${ctx.snapShot?`<p class="blocked-profile">Fire Overwatch · ${ab.torrent?'Torrent hits automatically':'Unmodified 6s hit · No hit rerolls'} · One target</p>`:''}
         ${ctx.indirect?`<p class="blocked-profile">Indirect fire · Cover applies · No hit rerolls · Unmodified ${ctx.spotted?'1–3':'1–5'} fail</p>`:''}
         ${
-          showMods
+          showMods && !(ctx.snapShot && panel.stage==='hit')
             ? `<div class="dice-mod-row" role="group" aria-label="Modifier">
             <span class="dice-mod-label">${panel.stage === 'save' ? 'Extra mod' : 'Modifier'}</span>
             ${[-2, -1, 0, 1, 2]
@@ -619,7 +619,7 @@ export function bindDiceRollerEvents(root, state, dispatch) {
     if(state.dicePanel.context.indirect&&!confirm('Confirm the firing unit is unengaged, did not advance and can target this unit indirectly. It cannot start an action after shooting.'))return;
     dispatch({type:'DICE_START_HITS',confirmIndirect:true});
   });
-  if(state.dicePanel.stage==='hit' && state.dicePanel.context.indirect)
+  if(state.dicePanel.stage==='hit' && (state.dicePanel.context.indirect||state.dicePanel.context.snapShot))
     panelEl.querySelectorAll('[data-action^="dice-reroll"]').forEach(el=>el.disabled=true);
   panelEl.querySelector('[data-advance-unit]')?.addEventListener('click',()=>dispatch({type:'APPLY_ADVANCE'}));
   root.querySelector('[data-action="dice-advance"]')?.addEventListener('click', () =>

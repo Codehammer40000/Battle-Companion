@@ -24,7 +24,9 @@ function renderPhasePips(phases) {
 }
 
 function renderStratagemCard(s, playerKey, state) {
-  const spent = state.stratagemSpent?.[playerKey]?.[(state.flow[state.stepIndex]?.instance || 'setup') + ':' + s.id];
+  const prefix=(state.flow[state.stepIndex]?.instance||'setup')+':';
+  const usage=state.stratagemSpent?.[playerKey]||{};
+  const spent=usage[prefix+'core:'+s.name.trim().toLowerCase()] || usage[prefix+s.id];
   const cp = state[playerKey]?.score?.cp ?? 0;
   const cost = Math.max(0, Number(s.cp) || 0);
   const canAfford = cp >= cost;
@@ -33,7 +35,9 @@ function renderStratagemCard(s, playerKey, state) {
     : '';
   const body = `<div class="strat-card-body">${esc(s.descriptionText)}</div>`;
 
-  const spendBtn = spent
+  const reactive=/^(fire overwatch|heroic intervention)$/i.test(s.name.trim());
+  const spendBtn = spent?.reaction ? '<span>Reaction used</span>' : reactive && !spent ?
+    `<button class="btn-small" data-reaction-side="${playerKey}">Out-of-phase actions</button>` : spent
     ? `<button type="button" class="btn-small strat-spend-btn used" data-action="unspend-stratagem" data-player="${playerKey}" data-stratagem-id="${esc(s.id)}">Used · Undo (+${spent.cost ?? cost} CP)</button>`
     : `<button type="button" class="btn-small strat-spend-btn" data-action="spend-stratagem" data-player="${playerKey}" data-stratagem-id="${esc(s.id)}" ${canAfford ? '' : 'disabled'} title="${canAfford ? `Spend ${cost} CP` : 'Not enough CP'}">Spend ${cost} CP</button>`;
 
@@ -52,7 +56,7 @@ function renderStratagemCard(s, playerKey, state) {
       ${phases}
       ${body}
       <div class="strat-card-actions">${spendBtn}
-        ${!spent && cost>0 && cp>=cost-1 ? `<button class="btn-small" data-action="spend-stratagem" data-discount="1" data-player="${playerKey}" data-stratagem-id="${esc(s.id)}" title="Apply an eligible 1CP discount, including an unnamed free-use ability">−1 CP rule · pay ${cost-1}</button>`:''}</div>
+        ${!reactive && !spent && cost>0 && cp>=cost-1 ? `<button class="btn-small" data-action="spend-stratagem" data-discount="1" data-player="${playerKey}" data-stratagem-id="${esc(s.id)}" title="Apply an eligible 1CP discount, including an unnamed free-use ability">−1 CP rule · pay ${cost-1}</button>`:''}</div>
     </article>`;
 }
 
@@ -92,6 +96,7 @@ export function renderStratagemPanel(state) {
           ${deck.length ? `<button type="button" class="btn-small" data-action="clear-stratagems" data-player="${playerKey}">Clear</button>` : ''}
         </div>
         <div class="strat-panel-body">
+          ${state.started&&state.flow[state.stepIndex]?.player&&!state.battleMap.reaction?`<button class="ui-btn reaction-trigger" data-reaction-side="${playerKey}">Out-of-phase actions · P${playerKey.at(-1)}</button>`:''}
           ${cards}
         </div>
       </div>

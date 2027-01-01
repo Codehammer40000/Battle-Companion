@@ -598,7 +598,7 @@ export function computeLosFromCombat(state) {
   const step = state.flow?.[state.stepIndex];
   const isShoot =
     step && (step.phase === 'shooting' || String(step.id || '').includes('-shoot'));
-  if (!isShoot) return null;
+  if (state.battleMap.reaction ? state.battleMap.reaction.phase!=='shooting' : !isShoot) return null;
   const active = state.combat?.active;
   const target = state.combat?.target;
   if (!active || !target) return null;

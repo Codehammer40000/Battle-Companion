@@ -1,3 +1,4 @@
+import { actionStep, openReactions } from './reactions.js';
 import { peerLabel } from './peer.js';
 import { editBattlefield } from "./editor.js";
 import { openMission, objectiveReadout } from './mission.js';
@@ -236,7 +237,7 @@ function renderArmyRulesPanel(state) {
 }
 
 function phaseHint(state) {
-  const step = getCurrentStep(state);
+  const step = actionStep(state);
   if (!state.started) return 'Choose armies and terrain, then select who goes first.';
   if (!step) return '';
   if (step.section === 'setup') {
@@ -316,14 +317,17 @@ function renderSessionPanel(state) {
 function renderSimChrome(state) {
   const p1 = state.player1;
   const p2 = state.player2;
-  const step = getCurrentStep(state);
+  const step = actionStep(state);
   const turnLabel = state.started
     ? step?.turnLabel || ''
     : p1.army && p2.army
       ? 'Choose who goes first'
       : 'Load armies to begin';
   const phaseLabel = state.started ? step?.label || '' : 'Pregame';
+  const reaction=state.battleMap.reaction;
   let hint = phaseHint(state);
+  if(reaction && reaction.phase!=='charge')hint=state.combat?.target?'Select weapon and resolve attacks':'Select an enemy on the board';
+  const reactLabel=step?.phase==='movement'?'React · Overwatch':step?.phase==='charge'?'React · Intervention':'React';
   const move=state.battleMap.unitsOnMap[state.battleMap.selectedUnitKey]?.models.find(m=>m.id===state.battleMap.selectedModelId);
   if(step?.phase==='movement' && move?.moveKey===step.instance)hint=move.moved.toFixed(2)+'″ moved this phase • remaining normal move shown';
   const fight=state.battleMap.fight;
@@ -337,6 +341,9 @@ function renderSimChrome(state) {
     if (test) hint=w.name+' · '+(test.indirect?'Indirect fire':test.count?test.count+' eligible model(s)':test.reason)+
       (Number.isFinite(test.nearest)?' · nearest '+test.nearest.toFixed(1)+'″':'');
   }
+  if(reaction?.phase==='charge' && !state.battleMap.pendingCharge){
+    hint=reaction.rolled?'Resolve the roll or end this reaction':reaction.mode==='fray'?'Roll 2D6 · Maximum 6″':reaction.mode==='leap'?'Roll 2D6 · Target only units that charged this phase':'Declare a charge with the chosen unit';
+  }
   if(state.started && state.stepIndex===state.flow.length-1){
     const left=totalScore(p1.score),right=totalScore(p2.score);
     hint='Final VP · '+left+' – '+right+' · '+(left===right?'Tied':(left>right?p1:p2).name+' leads')+' · Review Mission or export from Table';
@@ -348,7 +355,7 @@ function renderSimChrome(state) {
       <div class="pro-chrome-top">
         <div class="pro-brand-block">
           <div class="sim-brand">Battle Companion</div>
-          <span class="pro-edition-badge">2.4.1 Beta</span>
+          <span class="pro-edition-badge">2.5 Beta</span>
         </div>
         <div class="pro-session-chip" title="Shared table session">
           <span class="pro-session-dot role-${esc(session.role || 'solo')}"></span>
@@ -389,9 +396,9 @@ function renderSimChrome(state) {
           ${
             state.started
               ? `<div class="sim-step-nav">
-            <button type="button" class="ui-icon-btn" data-action="prev-step" ${state.stepIndex === 0 ? 'disabled' : ''} aria-label="Previous step" title="Previous phase ([)">←</button>
+            <button type="button" class="ui-icon-btn" data-action="prev-step" ${reaction || state.stepIndex === 0 ? 'disabled' : ''} aria-label="Previous step" title="Previous phase ([)">←</button>
             <span class="step-counter" title="${esc(phaseLabel)}">${esc(phaseLabel)}</span>
-            <button type="button" class="ui-icon-btn" data-action="next-step" ${state.stepIndex >= state.flow.length - 1 ? 'disabled' : ''} aria-label="Next step" title="Next phase (])">→</button>
+            <button type="button" class="ui-icon-btn" data-action="next-step" ${reaction || state.stepIndex >= state.flow.length - 1 ? 'disabled' : ''} aria-label="Next step" title="Next phase (])">→</button>
           </div>`
               : `<div class="pro-phase-idle">${esc(phaseLabel)}</div>`
           }
@@ -416,13 +423,15 @@ function renderSimChrome(state) {
         </div>
       </div>
       <div class="pro-context-bar">
-        <span class="pro-context-label">Now</span>
-        <span class="pro-context-hint">${step?.phase==='fight' ? `<select aria-label="Fight step" data-fight-stage>${['Pile in','Fights First','Remaining fights','Consolidate','End fight'].map(t=>`<option ${t===fightStage?'selected':''}>${t}</option>`).join('')}</select>
+        ${reaction?`<strong class="reaction-active">P${esc(reaction.player.at(-1))} · ${esc(reaction.label)}</strong>
+          <button class="ui-btn ui-btn-primary" data-action="end-reaction" ${state.battleMap.pendingCharge?'disabled':''}>${reaction.rolled?'End reaction':'Cancel reaction'}</button>`:
+          state.started && step?.player?`<button class="ui-btn reaction-trigger" data-action="react">${reactLabel}</button>`:'<span class="pro-context-label">Now</span>'}
+        <span class="pro-context-hint">${!reaction && step?.phase==='fight' ? `<select aria-label="Fight step" data-fight-stage>${['Pile in','Fights First','Remaining fights','Consolidate','End fight'].map(t=>`<option ${t===fightStage?'selected':''}>${t}</option>`).join('')}</select>
           <button class="ui-btn" data-action="fight-side">P${combatSide(state)==='player1'?1:2} acting · Switch</button> ${sw && state.combat?.target?esc(hint):'Pick fighter → target → Roll fight'}` : esc(hint)}</span>
         ${renderRollAttacksBtn(state,blocked)}
         ${renderChargeRollBtn(state)}
         <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="dice-open-generic" title="Ad hoc dice tray">Dice</button>
-        <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="dice-open-advance" title="Advance: +D6 to Move">Advance</button>
+        <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="dice-open-advance" ${reaction?'hidden':''} title="Advance: +D6 to Move">Advance</button>
         <button class="ui-btn ui-btn-tiny" data-action="move-mode" aria-pressed="${moveUnitMode}">Drag: ${moveUnitMode?'Unit':'Model'}</button>
         <button class="ui-btn ui-btn-tiny" data-action="show-control" aria-pressed="${showControl}">OC</button>
         <button class="ui-btn ui-btn-tiny" data-action="synapse" aria-pressed="${showSynapse}">Synapse</button>
@@ -662,15 +671,15 @@ function renderSimShockBtn(state, playerKey, unitId) {
 }
 
 function renderRollAttacksBtn(state,blocked) {
-  const step = getCurrentStep(state);
+  const step = actionStep(state);
   if (!isCombatActionStep(step)) return '';
   if (!state.combat?.active?.unitId || !state.combat?.target?.unitId) return '';
   const isFight = String(step?.id || '').endsWith('-fight') || step?.phase === 'fight';
-  return `<button type="button" class="ui-btn ui-btn-primary dice-open-attack-btn" data-action="dice-open-attack" title="Roll attacks with visual dice">${blocked ? 'Review exception' : isFight ? 'Roll fight' : 'Roll attacks'}</button>`;
+  return `<button type="button" class="ui-btn ui-btn-primary dice-open-attack-btn" data-action="dice-open-attack" title="Roll attacks with visual dice">${blocked && state.battleMap.reaction?.mode==='overwatch'?'Check target':blocked ? 'Review exception' : isFight ? 'Roll fight' : 'Roll attacks'}</button>`;
 }
 
 function renderChargeRollBtn(state) {
-  const step = getCurrentStep(state);
+  const step = actionStep(state);
   const isCharge = step?.phase === 'charge' || String(step?.id || '').includes('-charge');
   if (!isCharge) return '';
   const entry = state.battleMap?.selectedUnitKey
@@ -726,7 +735,7 @@ function renderDatasheetPanel(state, playerKey, unitId, role) {
   const selectedWeapon = state.battleMap?.selectedWeapon || null;
   // Active shooter / general selection can pick weapons for range rings; targets show profiles read-only.
   const showWeaponPick = role === 'active' || role === 'selected';
-  const step = getCurrentStep(state);
+  const step = actionStep(state);
   const isFightAction =
     isCombatActionStep(step) &&
     (step?.phase === 'fight' || String(step?.id || '').endsWith('-fight'));
@@ -811,7 +820,7 @@ function renderDatasheetPanel(state, playerKey, unitId, role) {
 
 /** Side datasheet drawers — same edge as the unit's army (P1 left / P2 right). */
 function renderMapDatasheetDock(state) {
-  const step = getCurrentStep(state);
+  const step = actionStep(state);
   const panels = [];
 
   if (isCombatActionStep(step) && state.combat) {
@@ -853,7 +862,7 @@ function parseWeaponRange(rangeStr) {
 }
 
 function getSelectedRadii(state) {
-  const step = getCurrentStep(state);
+  const step = actionStep(state);
   const bm = state.battleMap;
   if (!bm) return [];
 
@@ -1336,6 +1345,9 @@ function bindBattleSimEvents(root, state, dispatch) {
     stage.onchange=()=>choose(combatSide(state));
     onTool('fight-side',()=>choose(combatSide(state)==='player1'?'player2':'player1'));
   }
+  onTool('react',()=>openReactions(state,dispatch));
+  onTool('end-reaction',()=>dispatch({type:'END_REACTION'}));
+  root.querySelectorAll('[data-reaction-side]').forEach(button=>button.onclick=()=>openReactions(state,dispatch,button.dataset.reactionSide));
   onTool('edit-board',()=>editBattlefield(state,dispatch));
   onTool('link-table',()=>dispatch({type:'LINK_TABLE',pass:true}));
   onTool('link-settings',()=>dispatch({type:'LINK_TABLE'}));

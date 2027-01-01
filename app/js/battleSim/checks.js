@@ -61,7 +61,7 @@ export function checkAttack(state) {
   const a=groupOnBoard(state,active.player,active.unitId);
   const t=groupOnBoard(state,target.player,target.unitId);
   if (!a || !t) return null;
-  const melee=state.flow[state.stepIndex]?.phase==='fight';
+  const melee=(state.battleMap.reaction?.phase||state.flow[state.stepIndex]?.phase)==='fight';
   const los=melee ? null : computeBattleLos(state,a.player+':'+a.unitId,t.player+':'+t.unitId);
   const layout=getActiveBattleLayout(state.battleMap);
   const inside=m=>m.x>=0 && m.x<=layout.width && m.y>=0 && m.y<=layout.height;
@@ -74,16 +74,20 @@ export function checkAttack(state) {
       return u?.keywords?.some(k=>/^(infantry|beasts|swarm)$/i.test(k)) &&
         layout.terrainAreas.some(area=>modelTouchesArea(m,area));
     });
+  const overwatch=state.battleMap.reaction?.mode==='overwatch';
+  const restricted=overwatch && (chargeDistances(state,t)[0]?.distance<=2.00001?'Engaged target':
+    !chargeDistances(state,a).some(e=>e.key===t.player+':'+t.unitId && e.distance<=24.00001)?'Beyond Overwatch range':'');
   const rows=a.models.filter(inside).map(m=>({
     id:m.unitId,visible:melee || los?.canSeeModelIds.includes(m.id),
     distance:Math.min(...enemies.map(b=>gapInches(m,b))),
   }));
   return (id,weapon)=>{
     const range=melee?2:parseFloat(weapon.range);
+    if(restricted)return {count:0,reason:restricted,range};
     const pool=rows.filter(r=>r.id===id);
     const nearest=Math.min(...pool.map(r=>r.distance));
     const candidates=pool.filter(r=>r.distance<=range+0.00001 && r.visible);
-    const indirect=!melee && !candidates.length && /indirect fire/i.test(weapon.keywords||'') && nearest<=range;
+    const indirect=state.battleMap.reaction?.mode!=='overwatch' && !melee && !candidates.length && /indirect fire/i.test(weapon.keywords||'') && nearest<=range;
     const reason=candidates.length ? '' : !Number.isFinite(nearest)?'Check placement on the board':
       !Number.isFinite(range)?'Unknown range':nearest>range+0.00001?'Out of range':layout.diagram?'Diagram only — confirm line of sight manually':'No clear line in range';
     return {areaCover,count:indirect?pool.filter(r=>r.distance<=range).length:candidates.length,indirect,reason,nearest,range};
@@ -91,7 +95,7 @@ export function checkAttack(state) {
 }
 
 export function moveWarning(state,action) {
-  const phase=state.flow[state.stepIndex]?.phase;
+  const phase=state.battleMap.reaction?.phase||state.flow[state.stepIndex]?.phase;
   if (!['movement','charge','fight'].includes(phase)) return '';
   const e=state.battleMap.unitsOnMap[action.unitKey];
   if (!e) return '';
@@ -148,6 +152,13 @@ export function chargeDistances(state,entry) {
       const name=state[e.player].army.units.find(u=>u.id===e.unitId)?.name||e.unitId;
       return {key,name,distance,models};
     }).filter(t=>Number.isFinite(t.distance)).sort((a,b)=>a.distance-b.distance);
+}
+
+export function eligibleChargeTargets(state,entry){
+  const map=state.battleMap,mode=map.reaction?.mode;
+  const phaseKey=state.flow[state.stepIndex]?.instance;
+  return chargeDistances(state,entry).filter(t=>t.distance<=(mode==='fray'?6:12)+.00001 &&
+    (mode!=='leap'||(map.unitsOnMap[t.key].chargedThisTurn && map.declared?.[t.key]===phaseKey)));
 }
 
 export function chargeFinishProblem(state) {

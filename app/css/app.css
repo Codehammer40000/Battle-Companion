@@ -3871,3 +3871,12 @@ button:disabled {opacity:.5;cursor:not-allowed}
 .mission-sheet .terrain-choices button {display:grid;justify-items:center;align-content:start;gap:8px;margin:0;white-space:normal;padding:8px;font-size:12px}
 .terrain-choices svg {width:100%;height:clamp(100px,22vh,205px);background:#0a1825;border-radius:4px}
 .mission-sheet .terrain-choices button[aria-pressed=true],.mission-sheet .terrain-choices button:hover {border-color:#ffa861;color:#ffd7ab;background:#342718}
+
+.pro-edition .ui-btn.reaction-trigger,.reaction-active {color:#ffd295;border-color:#987345;white-space:nowrap}
+.pro-context-bar [hidden] {display:none!important}
+.reaction-sheet {width:min(460px,92vw)}
+.reaction-sheet label:not([hidden]) {display:block;margin:12px 0;color:#bcd1df}
+.reaction-sheet select {display:block;width:100%;padding:9px;margin-top:5px;background:#101f2c;color:#f1f6fa}
+.reaction-sheet [data-help] {line-height:1.5;border-left:3px solid #ffbe69;padding-left:12px}
+.reaction-sheet [data-status] {font-size:13px;color:#f5cb99}
+.reaction-sheet [data-begin] {width:100%;padding:10px}

@@ -3879,6 +3879,15 @@ button:disabled {opacity:.5;cursor:not-allowed}
 .terrain-choices svg {width:100%;height:clamp(100px,22vh,205px);background:#0a1825;border-radius:4px}
 .mission-sheet .terrain-choices button[aria-pressed=true],.mission-sheet .terrain-choices button:hover {border-color:#ffa861;color:#ffd7ab;background:#342718}
 
+.pro-edition .ui-btn.reaction-trigger,.reaction-active {color:#ffd295;border-color:#987345;white-space:nowrap}
+.pro-context-bar [hidden] {display:none!important}
+.reaction-sheet {width:min(460px,92vw)}
+.reaction-sheet label:not([hidden]) {display:block;margin:12px 0;color:#bcd1df}
+.reaction-sheet select {display:block;width:100%;padding:9px;margin-top:5px;background:#101f2c;color:#f1f6fa}
+.reaction-sheet [data-help] {line-height:1.5;border-left:3px solid #ffbe69;padding-left:12px}
+.reaction-sheet [data-status] {font-size:13px;color:#f5cb99}
+.reaction-sheet [data-begin] {width:100%;padding:10px}
+
     </style>
   </head>
   <body>
@@ -5117,7 +5126,7 @@ function applySituationalContext(context) {
   }
   return {
     ...context,
-    needHit: skillForWeapon(context.weapon,context.kind) + ((context.indirect||context.coverBonus) && context.kind==='ranged' && !abilities.ignoresCover ? 1 : 0),
+    needHit: context.snapShot?6:skillForWeapon(context.weapon,context.kind) + ((context.indirect||context.coverBonus) && context.kind==='ranged' && !abilities.ignoresCover ? 1 : 0),
     modelCount: firers,
     weaponAbilities: abilities,
     damage,
@@ -5195,7 +5204,7 @@ function startHitStage(context, attackCountOverride = null) {
       : gatherAttackDiceCount(ctx0.attacksStat, firers);
   const { total: attackCount, notes: extraNotes } = computeExtraAttackNotes(ctx0, base);
   const abilities = ctx0.weaponAbilities;
-  const hitMod = abilities.heavy && ctx0.heavyBonus ? 1 : 0;
+  const hitMod = !ctx0.snapShot && abilities.heavy && ctx0.heavyBonus ? 1 : 0;
   const ctx = { ...ctx0, modelCount: firers, attackCount };
   const save = ctx.saveProfile;
   const abilityLine = abilities.labels?.length ? `Keywords: ${abilities.labels.join(', ')}.` : '';
@@ -5320,7 +5329,7 @@ function openAdvanceDicePanel() {
 }
 
 /** 2D6 charge roll for a selected unit — total becomes charge move inches. */
-function openChargeDicePanel({ player, unitId, unitName, unitKey } = {}) {
+function openChargeDicePanel({ player, unitId, unitName, unitKey, cap } = {}) {
   const a = rollD6();
   const b = rollD6();
   const total = a + b;
@@ -5334,7 +5343,7 @@ function openChargeDicePanel({ player, unitId, unitName, unitKey } = {}) {
       unitId,
       unitName: unitName || 'Unit',
       unitKey,
-      label: 'Charge roll',
+      cap, label: cap?'Into the Fray · max 6″':'Charge roll',
       need: null,
     },
     pool: [createDie(a), createDie(b)],
@@ -5342,7 +5351,7 @@ function openChargeDicePanel({ player, unitId, unitName, unitKey } = {}) {
     summary: { chargeInches: total },
     log: [
       `Charge roll for ${unitName || 'unit'}: 2D6.`,
-      `Rolled ${a}+${b}=${total}" — that is this unit’s charge move this phase.`,
+      `Rolled ${a}+${b}=${total}" — ${cap?'capped at 6″ for Into the Fray':'charge distance'}.`,
     ],
   });
 }
@@ -5369,6 +5378,7 @@ function stageModifier(panel) {
 }
 
 function indirectFloor(panel){
+  if(panel.stage==='hit' && panel.context?.snapShot)return 6;
   return panel.stage==='hit' && panel.context?.indirect ? (panel.context.spotted?4:6) : 0;
 }
 
@@ -5406,7 +5416,9 @@ function withAnnotated(panel) {
   }
   if (panel.mode === 'charge') {
     const activeDice = (panel.pool || []).filter((d) => !d.removed);
-    const chargeInches = activeDice.reduce((s, d) => s + Number(d.value || 0), 0);
+    const modifier=Number(panel.modifier)||0;
+    const total=activeDice.reduce((s,d)=>s+Number(d.value||0),0)+modifier;
+    const chargeInches=Math.max(0,Math.min(panel.context.cap||Infinity,total));
     return {
       ...panel,
       summary: { ...panel.summary, chargeInches },
@@ -5416,7 +5428,7 @@ function withAnnotated(panel) {
         critical: 0,
         fail: 0,
         active: activeDice.length,
-        modifier: 0,
+        modifier,
         chargeInches,
       },
     };
@@ -5592,6 +5604,8 @@ function orderedSaves(panel, previous) {
 }
 
 function dicePanelReducer(panel, action) {
+  if(panel?.context?.snapShot && ((panel.stage==='hit' && action.type==='DICE_SET_MODIFIER')||
+     (action.type==='DICE_SET_ATTACK_OPTION'&&['heavyBonus','coverBonus'].includes(action.key))))return panel;
   if(panel && indirectFloor(panel) && action.type.startsWith('DICE_REROLL'))return panel;
   if (
     !panel &&
@@ -5744,7 +5758,7 @@ function dicePanelReducer(panel, action) {
         attacksStat: weapon.a || '1',
         modelCount: firers,
         strength,
-        needHit: skillForWeapon(weapon, kind),
+        needHit: panel.context.snapShot?6:skillForWeapon(weapon, kind),
         needWound,
         ap: parseStatNumber(weapon.ap, 0) || 0,
         damage: weapon.d || '1',
@@ -7568,7 +7582,7 @@ function computeLosFromCombat(state) {
   const step = state.flow?.[state.stepIndex];
   const isShoot =
     step && (step.phase === 'shooting' || String(step.id || '').includes('-shoot'));
-  if (!isShoot) return null;
+  if (state.battleMap.reaction ? state.battleMap.reaction.phase!=='shooting' : !isShoot) return null;
   const active = state.combat?.active;
   const target = state.combat?.target;
   if (!active || !target) return null;
@@ -7638,7 +7652,7 @@ function checkAttack(state) {
   const a=groupOnBoard(state,active.player,active.unitId);
   const t=groupOnBoard(state,target.player,target.unitId);
   if (!a || !t) return null;
-  const melee=state.flow[state.stepIndex]?.phase==='fight';
+  const melee=(state.battleMap.reaction?.phase||state.flow[state.stepIndex]?.phase)==='fight';
   const los=melee ? null : computeBattleLos(state,a.player+':'+a.unitId,t.player+':'+t.unitId);
   const layout=getActiveBattleLayout(state.battleMap);
   const inside=m=>m.x>=0 && m.x<=layout.width && m.y>=0 && m.y<=layout.height;
@@ -7651,16 +7665,20 @@ function checkAttack(state) {
       return u?.keywords?.some(k=>/^(infantry|beasts|swarm)$/i.test(k)) &&
         layout.terrainAreas.some(area=>modelTouchesArea(m,area));
     });
+  const overwatch=state.battleMap.reaction?.mode==='overwatch';
+  const restricted=overwatch && (chargeDistances(state,t)[0]?.distance<=2.00001?'Engaged target':
+    !chargeDistances(state,a).some(e=>e.key===t.player+':'+t.unitId && e.distance<=24.00001)?'Beyond Overwatch range':'');
   const rows=a.models.filter(inside).map(m=>({
     id:m.unitId,visible:melee || los?.canSeeModelIds.includes(m.id),
     distance:Math.min(...enemies.map(b=>gapInches(m,b))),
   }));
   return (id,weapon)=>{
     const range=melee?2:parseFloat(weapon.range);
+    if(restricted)return {count:0,reason:restricted,range};
     const pool=rows.filter(r=>r.id===id);
     const nearest=Math.min(...pool.map(r=>r.distance));
     const candidates=pool.filter(r=>r.distance<=range+0.00001 && r.visible);
-    const indirect=!melee && !candidates.length && /indirect fire/i.test(weapon.keywords||'') && nearest<=range;
+    const indirect=state.battleMap.reaction?.mode!=='overwatch' && !melee && !candidates.length && /indirect fire/i.test(weapon.keywords||'') && nearest<=range;
     const reason=candidates.length ? '' : !Number.isFinite(nearest)?'Check placement on the board':
       !Number.isFinite(range)?'Unknown range':nearest>range+0.00001?'Out of range':layout.diagram?'Diagram only — confirm line of sight manually':'No clear line in range';
     return {areaCover,count:indirect?pool.filter(r=>r.distance<=range).length:candidates.length,indirect,reason,nearest,range};
@@ -7668,7 +7686,7 @@ function checkAttack(state) {
 }
 
 function moveWarning(state,action) {
-  const phase=state.flow[state.stepIndex]?.phase;
+  const phase=state.battleMap.reaction?.phase||state.flow[state.stepIndex]?.phase;
   if (!['movement','charge','fight'].includes(phase)) return '';
   const e=state.battleMap.unitsOnMap[action.unitKey];
   if (!e) return '';
@@ -7727,6 +7745,13 @@ function chargeDistances(state,entry) {
     }).filter(t=>Number.isFinite(t.distance)).sort((a,b)=>a.distance-b.distance);
 }
 
+function eligibleChargeTargets(state,entry){
+  const map=state.battleMap,mode=map.reaction?.mode;
+  const phaseKey=state.flow[state.stepIndex]?.instance;
+  return chargeDistances(state,entry).filter(t=>t.distance<=(mode==='fray'?6:12)+.00001 &&
+    (mode!=='leap'||(map.unitsOnMap[t.key].chargedThisTurn && map.declared?.[t.key]===phaseKey)));
+}
+
 function chargeFinishProblem(state) {
   const map=state.battleMap,c=map.pendingCharge;
   if(!c)return 'No charge in progress.';
@@ -7743,6 +7768,154 @@ function chargeFinishProblem(state) {
       return 'Each model must finish closer to a chosen enemy.';
   }
   return '';
+}
+
+/* --- battleSim\reactions.js --- */
+// The real flow index stays fixed. Only combat controls see this temporary step.
+const reactionModes={
+  overwatch:{label:'Fire Overwatch',phase:'shooting',when:'movement',cost:1,
+    help:'End of enemy Movement · Pick one unengaged, non-Titanic unit. Shoot one visible enemy within 24″. Unmodified sixes hit, no hit rerolls. No actions afterwards this phase.'},
+  leap:{label:'Heroic Intervention · Leap to Defend',phase:'charge',when:'charge',cost:1,
+    help:'End of enemy Charge · Charge only enemies that completed a charge move this phase. Choose targets after rolling.'},
+  fray:{label:'Heroic Intervention · Into the Fray',phase:'charge',when:'charge',cost:2,
+    help:'End of enemy Charge · Includes the extra 1 CP. Choose enemies within 6″. Final charge distance is capped at 6″.'},
+  shoot:{label:'Other rule · Shoot',phase:'shooting'},
+  charge:{label:'Other rule · Charge',phase:'charge'},
+  fight:{label:'Other rule · Fight',phase:'fight'}
+};
+
+function actionStep(state){
+  const step=state.flow[state.stepIndex],r=state.battleMap?.reaction;
+  if(!r || !step)return step;
+  const player=r.player==='player1'?'p1':'p2';
+  return {...step,player,phase:r.phase,id:player+'-'+(r.phase==='shooting'?'shoot':r.phase)};
+}
+
+function reactionOptions(state,mode,player,discount){
+  const step=state.flow[state.stepIndex],spec=reactionModes[mode],map=state.battleMap;
+  const army=state[player]?.army;
+  const enemy=step?.player==='p1'?'player2':'player1';
+  const core=!!spec?.when;
+  const name=mode==='overwatch'?'fire overwatch':'heroic intervention';
+  const usage=step?.instance+':core:'+name;
+  const prior=state.stratagemSpent?.[player]?.[usage];
+  const cost=core?Math.max(0,spec.cost-(discount?1:0)):0;
+  const problem=!step?.player||!spec||!army?'Choose a player with a loaded army.':
+    core && (step.phase!==spec.when || player!==enemy)?'Outside this stratagem’s timing window.':
+    core && prior?'Already spent this phase.':
+    cost>state[player].score.cp?'Not enough CP.':'';
+  const layout=getActiveBattleLayout(map);
+  const units=[];
+  for(const [key,e] of Object.entries(map.unitsOnMap)){
+    if(e.player!==player || !e.models.length)continue;
+    const ids=new Set([e.unitId,...e.models.map(m=>m.unitId)]);
+    const members=army?.units.filter(u=>ids.has(u.id))||[];
+    const words=new Set(members.flatMap(u=>u.keywords||[]).map(w=>w.toLowerCase()));
+    const unit=members.find(u=>u.id===e.unitId);
+    if(!unit)continue;
+    const targets=chargeDistances(state,e);
+    const nearby=targets.filter(t=>t.distance<=12.00001);
+    const reason=!e.models.some(m=>m.x>=0&&m.y>=0&&m.x<=layout.width&&m.y<=layout.height)?'Off board':
+      core && state.battleShocked[player].some(id=>ids.has(id))?'Battle-shocked':
+      (core||spec.phase==='charge') && targets[0]?.distance<=2.00001?'Engaged':
+      mode==='overwatch' && words.has('titanic')?'Titanic':
+      mode==='overwatch' && !targets.some(t=>t.distance<=24.00001)?'No enemy within 24″':
+      spec.phase==='shooting' && !members.some(u=>u.rangedWeapons?.length)?'No ranged weapons':
+      spec.phase==='charge' && map.declared?.[key]===step.instance?'Already declared':
+      spec.phase==='charge' && !nearby.length?'No enemy within 12″':
+      core && spec.phase==='charge' && words.has('vehicle') && !words.has('character') && !words.has('walker')?'Vehicle needs Character or Walker':
+      mode==='leap' && !nearby.some(t=>map.unitsOnMap[t.key].chargedThisTurn && map.declared?.[t.key]===step.instance)?'No enemy charged within 12″':
+      mode==='fray' && !nearby.some(t=>t.distance<=6.00001)?'No enemy within 6″':'';
+    const m=e.models[0];
+    units.push({key,reason,name:unit.name+' · ('+Math.round(m.x)+', '+Math.round(m.y)+')'});
+  }
+  return {units,cost,usage,problem};
+}
+
+function beginReaction(state,action){
+  const {mode,player,key,discount}=action,map=state.battleMap,spec=reactionModes[mode];
+  if(!spec || !['player1','player2'].includes(player) || map.reaction || map.pendingCharge || state.dicePanel?.open)return state;
+  const {units,cost,usage,problem}=reactionOptions(state,mode,player,discount);
+  if(problem || !units.some(u=>u.key===key&&!u.reason))return state;
+  const e=map.unitsOnMap[key],side=state[player];
+  const {selectedUnitKey,selectedModelId,selectedWeapon}=map;
+  const reaction={mode,phase:spec.phase,label:spec.label,player,key,cost,usage:spec.when?usage:null,
+    previous:{selectedUnitKey,selectedModelId,selectedWeapon,combat:state.combat}};
+  const spent={...state.stratagemSpent[player]};
+  if(spec.when)spent[usage]={cost,reaction:true};
+  return {...state,stratagemPanel:null,[player]:{...side,score:{...side.score,cp:side.score.cp-cost}},
+    stratagemSpent:{...state.stratagemSpent,[player]:spent},
+    combat:spec.phase==='charge'?null:{active:{player,unitId:e.unitId},target:null},
+    battleMap:{...map,reaction,selectedUnitKey:key,selectedModelId:e.models[0].id,selectedWeapon:null,losPreview:null}};
+}
+
+function endReaction(state){
+  const map=state.battleMap,r=map.reaction;
+  if(!r || map.pendingCharge)return state;
+  const {combat,...selection}=r.previous;
+  const selected=map.unitsOnMap[selection.selectedUnitKey];
+  if(!selected)selection.selectedUnitKey=selection.selectedModelId=null;
+  else if(!selected.models.some(m=>m.id===selection.selectedModelId))selection.selectedModelId=selected.models[0]?.id;
+  const present=unit=>!unit || !!map.unitsOnMap[unit.player+':'+unit.unitId];
+  const spent={...state.stratagemSpent[r.player]},side=state[r.player];
+  if(!r.rolled && r.usage)delete spent[r.usage];
+  return {...state,combat:present(combat?.active)&&present(combat?.target)?combat:null,dicePanel:null,
+    [r.player]:{...side,score:{...side.score,cp:side.score.cp+(r.rolled?0:r.cost)}},
+    stratagemSpent:{...state.stratagemSpent,[r.player]:spent},
+    battleMap:{...map,...selection,reaction:null,losPreview:null}};
+}
+
+function openReactions(state,dispatch,side){
+  const step=state.flow[state.stepIndex];
+  if(state.battleMap.reaction || !state.started || !step?.player)return;
+  if(state.dicePanel?.open||state.battleMap.pendingCharge){
+    dispatch({type:'SHOW_TOAST',message:'Close the dice tray or finish the charge before reacting.',tone:'warn'});return;
+  }
+  const dialog=document.createElement('dialog');
+  dialog.className='mission-sheet reaction-sheet';
+  dialog.innerHTML=`<header><h2>Out-of-phase action</h2><button data-close>Cancel</button></header>
+    <label>Acting army<select data-side></select></label>
+    <label>Rule or ability<select data-mode></select></label>
+    <p data-help></p><label>Unit · board coordinates in inches<select data-unit></select></label>
+    <label data-discount><input type="checkbox"> Apply eligible 1 CP discount</label>
+    <p data-status></p><button class="ui-btn ui-btn-primary" data-begin></button>`;
+  const q=s=>dialog.querySelector(s);
+  const army=q('[data-side]'),mode=q('[data-mode]'),unit=q('[data-unit]'),discount=q('input'),begin=q('[data-begin]');
+  const opponent=step.player==='p1'?'player2':'player1';
+  for(const player of ['player1','player2'])army.add(new Option('P'+player.at(-1)+' · '+state[player].army?.name+' · '+state[player].score.cp+' CP',player));
+  army.value=side||opponent;
+  function refresh(){
+    const spec=reactionModes[mode.value];
+    const {units,cost,problem}=reactionOptions(state,mode.value,army.value,discount.checked);
+    q('[data-help]').textContent=spec.help||'Use only when another rule permits this action. Check timing, restrictions and CP manually.';
+    q('[data-discount]').hidden=!spec.when;
+    const previous=unit.value||state.battleMap.selectedUnitKey;
+    unit.replaceChildren();
+    for(const u of units.sort((a,b)=>Number(!!a.reason)-Number(!!b.reason))){
+      const opt=new Option(u.name+(u.reason?' — '+u.reason:''),u.key);
+      opt.disabled=!!u.reason;unit.add(opt);
+    }
+    if(!units.length)unit.add(new Option('No deployed units',''));
+    if(units.some(u=>u.key===previous&&!u.reason))unit.value=previous;
+    begin.disabled=!!problem||!units.some(u=>!u.reason);
+    q('[data-status]').textContent=problem||(begin.disabled?'No eligible unit. Check the list for restrictions.':'The current phase stays open. Cancel before rolling to restore CP.');
+    begin.textContent=spec.when?'Activate · '+cost+' CP':'Begin action';
+  }
+  army.onchange=()=>{
+    mode.replaceChildren();
+    for(const [key,spec] of Object.entries(reactionModes)){
+      if(!spec.when || (army.value===opponent&&spec.when===step.phase))mode.add(new Option(spec.label+(spec.cost?' · '+spec.cost+' CP':''),key));
+    }
+    discount.checked=false;refresh();
+  };
+  mode.onchange=()=>{discount.checked=false;refresh();};discount.onchange=refresh;
+  q('[data-close]').onclick=()=>dialog.close();
+  begin.onclick=()=>{
+    dialog.close();
+    dispatch({type:'BEGIN_REACTION',mode:mode.value,player:army.value,key:unit.value,discount:discount.checked});
+  };
+  dialog.onclose=()=>dialog.remove();
+  army.onchange();document.body.append(dialog);dialog.showModal();
 }
 
 /* --- battleSim\mission.js --- */
@@ -10653,7 +10826,9 @@ function renderPhasePips(phases) {
 }
 
 function renderStratagemCard(s, playerKey, state) {
-  const spent = state.stratagemSpent?.[playerKey]?.[(state.flow[state.stepIndex]?.instance || 'setup') + ':' + s.id];
+  const prefix=(state.flow[state.stepIndex]?.instance||'setup')+':';
+  const usage=state.stratagemSpent?.[playerKey]||{};
+  const spent=usage[prefix+'core:'+s.name.trim().toLowerCase()] || usage[prefix+s.id];
   const cp = state[playerKey]?.score?.cp ?? 0;
   const cost = Math.max(0, Number(s.cp) || 0);
   const canAfford = cp >= cost;
@@ -10662,7 +10837,9 @@ function renderStratagemCard(s, playerKey, state) {
     : '';
   const body = `<div class="strat-card-body">${esc(s.descriptionText)}</div>`;
 
-  const spendBtn = spent
+  const reactive=/^(fire overwatch|heroic intervention)$/i.test(s.name.trim());
+  const spendBtn = spent?.reaction ? '<span>Reaction used</span>' : reactive && !spent ?
+    `<button class="btn-small" data-reaction-side="${playerKey}">Out-of-phase actions</button>` : spent
     ? `<button type="button" class="btn-small strat-spend-btn used" data-action="unspend-stratagem" data-player="${playerKey}" data-stratagem-id="${esc(s.id)}">Used · Undo (+${spent.cost ?? cost} CP)</button>`
     : `<button type="button" class="btn-small strat-spend-btn" data-action="spend-stratagem" data-player="${playerKey}" data-stratagem-id="${esc(s.id)}" ${canAfford ? '' : 'disabled'} title="${canAfford ? `Spend ${cost} CP` : 'Not enough CP'}">Spend ${cost} CP</button>`;
 
@@ -10681,7 +10858,7 @@ function renderStratagemCard(s, playerKey, state) {
       ${phases}
       ${body}
       <div class="strat-card-actions">${spendBtn}
-        ${!spent && cost>0 && cp>=cost-1 ? `<button class="btn-small" data-action="spend-stratagem" data-discount="1" data-player="${playerKey}" data-stratagem-id="${esc(s.id)}" title="Apply an eligible 1CP discount, including an unnamed free-use ability">−1 CP rule · pay ${cost-1}</button>`:''}</div>
+        ${!reactive && !spent && cost>0 && cp>=cost-1 ? `<button class="btn-small" data-action="spend-stratagem" data-discount="1" data-player="${playerKey}" data-stratagem-id="${esc(s.id)}" title="Apply an eligible 1CP discount, including an unnamed free-use ability">−1 CP rule · pay ${cost-1}</button>`:''}</div>
     </article>`;
 }
 
@@ -10721,6 +10898,7 @@ function renderStratagemPanel(state) {
           ${deck.length ? `<button type="button" class="btn-small" data-action="clear-stratagems" data-player="${playerKey}">Clear</button>` : ''}
         </div>
         <div class="strat-panel-body">
+          ${state.started&&state.flow[state.stepIndex]?.player&&!state.battleMap.reaction?`<button class="ui-btn reaction-trigger" data-reaction-side="${playerKey}">Out-of-phase actions · P${playerKey.at(-1)}</button>`:''}
           ${cards}
         </div>
       </div>
@@ -11340,7 +11518,7 @@ function dieClass(d) {
 function stageTitle(panel) {
   if (panel.mode === 'battleshock') return 'Battle-shock test';
   if (panel.mode === 'advance') return 'Advance roll';
-  if (panel.mode === 'charge') return 'Charge roll (2D6)';
+  if (panel.mode === 'charge') return panel.context?.cap ? 'Into the Fray · 2D6' : 'Charge roll (2D6)';
   if (panel.mode === 'generic') return panel.context?.label || 'Ad hoc dice';
   if (panel.stage === 'weapon') return 'Select weapon';
   if (panel.stage === 'gather') {
@@ -11368,7 +11546,7 @@ function trayStageNeed(panel) {
 
 function rulesStrip(panel) {
   if (panel.mode === 'charge') {
-    return `<span>2D6 charge roll</span><span>Total = charge move (M) this phase</span><span>Must end in Engagement Range</span><span>Tap dice to select</span>`;
+    return `<span>2D6 charge roll</span><span>${panel.context.cap?'6″ maximum after modifiers':'Apply any charge modifier'}</span><span>Must end in Engagement Range</span><span>Tap dice to select</span>`;
   }
   if (panel.stage === 'gather') {
     const expr = panel.context?.attackExpr;
@@ -11430,7 +11608,7 @@ function renderDiceRollerPanel(state) {
 
   const free=panel.mode==='generic';
   const charge=panel.mode==='charge';
-  const targets=charge?chargeDistances(state,state.battleMap.unitsOnMap[ctx.unitKey]).filter(t=>t.distance<=12.00001):[];
+  const targets=charge?eligibleChargeTargets(state,state.battleMap.unitsOnMap[ctx.unitKey]).filter(t=>t.distance<=12.00001):[];
   const reachable=targets.filter(t=>t.distance<=live.chargeInches+.00001);
   const chargeList=charge?`<fieldset class="charge-targets"><legend>Choose charge targets · ${live.chargeInches}″ maximum</legend>
     ${targets.map(t=>`<label><input type="checkbox" data-charge-to value="${esc(t.key)}" ${reachable.includes(t)?(t===reachable[0]?'checked':''):'disabled'}>
@@ -11575,8 +11753,7 @@ function renderDiceRollerPanel(state) {
     panel.stage !== 'weapon' &&
     panel.stage !== 'gather' &&
     panel.mode !== 'battleshock' &&
-    panel.mode !== 'advance' &&
-    panel.mode !== 'charge';
+    panel.mode !== 'advance';
 
   const ab = ctx.weaponAbilities || {};
   const optionBtns = [];
@@ -11591,7 +11768,7 @@ function renderDiceRollerPanel(state) {
         : `Melta ${ab.melta} — set before rolling attacks`,
     });
   }
-  if (panel.mode === 'attack' && ab.heavy) {
+  if (panel.mode === 'attack' && !ctx.snapShot && ab.heavy) {
     optionBtns.push({
       key: 'heavyBonus',
       label: ctx.heavyBonus ? 'Heavy +1 ON' : 'Heavy +1',
@@ -11599,7 +11776,7 @@ function renderDiceRollerPanel(state) {
       title: 'Heavy: +1 to hit if eligible (unengaged, not set up this turn and moved at most 3 inches)',
     });
   }
-  if (panel.mode === 'attack' && ctx.kind==='ranged' && !ctx.indirect && !ab.ignoresCover && ['hit','gather','weapon'].includes(panel.stage)) {
+  if (panel.mode === 'attack' && ctx.kind==='ranged' && !ctx.snapShot && !ctx.indirect && !ab.ignoresCover && ['hit','gather','weapon'].includes(panel.stage)) {
     optionBtns.push({
       key: 'coverBonus',
       label: ctx.coverBonus ? (ctx.weapon?.areaCover?'Area cover ON':'Cover ON') : 'Cover',
@@ -11676,9 +11853,10 @@ function renderDiceRollerPanel(state) {
         ${panel.stage==='save' && ctx.damageTargets?.length>1 ? '<p>Rolls resolve lowest first. Preview uses the first group. Remaining saves follow the current model.</p>' : ''}
         ${weaponPicker}
         ${optionsHtml}
+        ${ctx.snapShot?`<p class="blocked-profile">Fire Overwatch · ${ab.torrent?'Torrent hits automatically':'Unmodified 6s hit · No hit rerolls'} · One target</p>`:''}
         ${ctx.indirect?`<p class="blocked-profile">Indirect fire · Cover applies · No hit rerolls · Unmodified ${ctx.spotted?'1–3':'1–5'} fail</p>`:''}
         ${
-          showMods
+          showMods && !(ctx.snapShot && panel.stage==='hit')
             ? `<div class="dice-mod-row" role="group" aria-label="Modifier">
             <span class="dice-mod-label">${panel.stage === 'save' ? 'Extra mod' : 'Modifier'}</span>
             ${[-2, -1, 0, 1, 2]
@@ -11919,7 +12097,7 @@ function bindDiceRollerEvents(root, state, dispatch) {
     if(state.dicePanel.context.indirect&&!confirm('Confirm the firing unit is unengaged, did not advance and can target this unit indirectly. It cannot start an action after shooting.'))return;
     dispatch({type:'DICE_START_HITS',confirmIndirect:true});
   });
-  if(state.dicePanel.stage==='hit' && state.dicePanel.context.indirect)
+  if(state.dicePanel.stage==='hit' && (state.dicePanel.context.indirect||state.dicePanel.context.snapShot))
     panelEl.querySelectorAll('[data-action^="dice-reroll"]').forEach(el=>el.disabled=true);
   panelEl.querySelector('[data-advance-unit]')?.addEventListener('click',()=>dispatch({type:'APPLY_ADVANCE'}));
   root.querySelector('[data-action="dice-advance"]')?.addEventListener('click', () =>
@@ -12339,7 +12517,7 @@ function clearChargeFlagsIfNeeded(state, fromIndex, toIndex) {
   // End of that player's turn: flags no longer needed for Lance / charge move.
   if (nextStep?.id?.endsWith('-turn-end')) {
     const playerKey = flowPlayerToKey(nextStep.player);
-    const battleMap = clearChargeFlagsForPlayer(state.battleMap, playerKey);
+    const battleMap = clearChargeFlagsForPlayer(clearChargeFlagsForPlayer(state.battleMap, playerKey),playerKey==='player1'?'player2':'player1');
     if (battleMap !== state.battleMap) return { ...state, battleMap };
   }
   return state;
@@ -12641,6 +12819,22 @@ function chargeNotice(state,message){
 }
 
 function guideReducer(state, action) {
+  const reaction=state.battleMap?.reaction;
+  if(reaction){
+    if(/^(NEXT_STEP|PREV_STEP|GOTO_STEP|FIGHT_CHOICE|SET_MAP_LAYOUT|MAP_WITHDRAW_UNIT|MAP_DEPLOY_UNIT|LOAD_ARMY|CLEAR_ARMY|SET_LEADER_ATTACHMENT|DICE_OPEN_ADVANCE|COMBAT_SELECT_ACTIVE|COMBAT_SELECT_TARGET)$/.test(action.type))
+      return chargeNotice(state,'End the reaction before changing the table or phase.');
+    if(action.type==='MAP_MOVE_MODELS' && (reaction.phase==='shooting'||reaction.key!==action.unitKey))
+      return chargeNotice(state,'Only the reacting unit may move during a charge or fight.');
+    if(action.type==='END_REACTION' && state.battleMap.pendingCharge)return chargeNotice(state,'Finish or cancel the charge move first.');
+    if(action.type==='DICE_OPEN_ATTACK' && (reaction.phase==='charge' || reaction.key!==state.combat?.active?.player+':'+state.combat?.active?.unitId))return state;
+    if(action.type==='DICE_OPEN_CHARGE' && (reaction.rolled||reaction.key!==(action.unitKey||state.battleMap.selectedUnitKey)))return state;
+  }
+  if(action.type==='BEGIN_REACTION')return beginReaction(state,action);
+  if(action.type==='END_REACTION'){
+    const next=endReaction(state);
+    if(next===state)return state;
+    return {...next,battleMap:{...next.battleMap,losPreview:computeLosFromCombat(next)}};
+  }
   if(state.battleMap?.pendingCharge && /^(NEXT_STEP|PREV_STEP|GOTO_STEP|SET_MAP_LAYOUT|MAP_FLIP_HORIZONTAL|MAP_ROTATE_90|MAP_RESET_ORIENTATION|MAP_WITHDRAW_UNIT|MAP_ROTATE_MODEL|LOAD_ARMY|CLEAR_ARMY)$/.test(action.type))
     return chargeNotice(state,'Finish or cancel the pending charge first.');
   switch (action.type) {
@@ -12842,7 +13036,7 @@ function guideReducer(state, action) {
         stratagemSpent: {
           player1: { ...(state.stratagemSpent?.player1 || {}) },
           player2: { ...(state.stratagemSpent?.player2 || {}) },
-          [player]: {},
+          [player]: Object.fromEntries(Object.entries(state.stratagemSpent[player]).filter(([,v])=>v?.reaction)),
         },
         stratagemPanel: { player },
       };
@@ -12860,7 +13054,7 @@ function guideReducer(state, action) {
         stratagemSpent: {
           player1: { ...(state.stratagemSpent?.player1 || {}) },
           player2: { ...(state.stratagemSpent?.player2 || {}) },
-          [player]: {},
+          [player]: Object.fromEntries(Object.entries(state.stratagemSpent[player]).filter(([,v])=>v?.reaction)),
         },
       };
     }
@@ -12914,19 +13108,27 @@ function guideReducer(state, action) {
           },
         };
       }
+      if(reaction?.mode==='overwatch'){
+        const targetKey=target.player+':'+target.unitId;
+        const enemy=chargeDistances(state,state.battleMap.unitsOnMap[reaction.key]).find(t=>t.key===targetKey);
+        if(chargeDistances(state,state.battleMap.unitsOnMap[targetKey])[0]?.distance<=2.00001)
+          return chargeNotice(state,'Select an unengaged target for Overwatch.');
+        if(!enemy || enemy.distance>24.00001 || (reaction.targetKey && reaction.targetKey!==targetKey))
+          return chargeNotice(state,'Overwatch requires one visible target within 24″.');
+      }
       const army = state[active.player]?.army;
       const attachments = state.leaderAttachments?.[active.player] || {};
       const groupUnits = getCombatDisplayUnits(army, attachments, active.unitId);
       const targetUnit = findUnitInArmy(state[target.player]?.army, target.unitId);
       if (!groupUnits.length || !targetUnit) return state;
 
-      const step = getCurrentStep(state);
+      const step = actionStep(state);
       const isFight = String(step?.id || '').endsWith('-fight') || step?.phase === 'fight';
       const kind = isFight ? 'melee' : 'ranged';
 
       // All weapons in the attached group (bodyguard + leaders), each with firer count
       const weapons = [];
-      const check = action.override ? null : checkAttack(state);
+      const check = action.override && reaction?.mode!=='overwatch' ? null : checkAttack(state);
       const boosted = isFight && inSynapse(state,active.player,active.unitId);
       const blocked = [];
       for (const u of groupUnits) {
@@ -12938,10 +13140,11 @@ function guideReducer(state, action) {
           const test=check?.(u.id,w);
           const single=getUnitInitialModelCount(u)===1;
           const shotKey=/\bone[ -]shot\b/i.test(w.keywords||'') ? active.player+':'+u.id+':'+kind+':'+i : null;
-          const spent=shotKey && state.battleMap.spentShots?.includes(shotKey);
+          const fired=reaction?.mode==='overwatch' && reaction.fired?.includes(u.id+':'+i);
+          const spent=fired || (shotKey && state.battleMap.spentShots?.includes(shotKey));
           if(spent || (test && !test.count)){
             const distance=Number.isFinite(test?.nearest)?' · '+test.nearest.toFixed(1)+'″ away':'';
-            const reason=spent?'One Shot already spent':test.reason+distance;
+            const reason=fired?'Already fired in this reaction':spent?'One Shot already spent':test.reason+distance;
             blocked.push({id:u.id,index:i,name:w.name,unit:u.name,reason,spent:!!spent});
             return;
           }
@@ -12962,7 +13165,8 @@ function guideReducer(state, action) {
       const failed = blocked.find(b=>b.id===choice?.unitId && b.index===Number(choice.weaponIndex)) ||
         (!weapons.length && blocked[0]);
       if(failed?.spent && choice?.unitId===failed.id && Number(choice.weaponIndex)===failed.index)
-        return {...state,toast:{id:'spent-'+Date.now(),message:failed.name+' · One Shot already spent',tone:'warn'}};
+        return {...state,toast:{id:'spent-'+Date.now(),message:failed.name+' · '+failed.reason,tone:'warn'}};
+      if(failed && !failed.spent && reaction?.mode==='overwatch')return chargeNotice(state,failed.reason+' · Overwatch needs direct visibility and weapon range.');
       if(failed && !failed.spent)return {...state,attackWarning:failed.reason};
       if (!weapons.length) {
         return {
@@ -13062,6 +13266,8 @@ function guideReducer(state, action) {
         targetKeywords: [...keywordSet],
         targetModelCount,
       });
+      context.snapShot=reaction?.mode==='overwatch';
+      if(context.snapShot)context.needHit=6;
       context.unavailable=blocked;
       context.coverBonus=!!context.weapon.areaCover && !context.weaponAbilities?.ignoresCover;
       context.indirect=!!context.weapon.indirect;
@@ -13122,24 +13328,26 @@ function guideReducer(state, action) {
           },
         };
       }
-      const step=state.flow[state.stepIndex];
+      const step=actionStep(state);
       if(!entry || step?.phase!=='charge' || entry.player!==combatSide(state))return chargeNotice(state,'Select a deployed unit from the acting army.');
       if(battleMap.pendingCharge)return chargeNotice(state,'Finish or cancel the pending charge first.');
       if(battleMap.declared?.[unitKey]===step.instance)return chargeNotice(state,'This unit already declared a charge.');
-      if(entry.advanceRound===step.round)return chargeNotice(state,'This unit advanced this turn.');
+      if(!reaction && entry.advanceRound===step.round)return chargeNotice(state,'This unit advanced this turn.');
       const enemies=chargeDistances(state,entry);
       if(!enemies.length || enemies[0].distance>12.00001)return chargeNotice(state,'No enemy within 12″.');
       if(enemies[0].distance<=2.00001)return chargeNotice(state,'Already engaged. Select a different unit.');
       const unit=findUnitInArmy(state[player]?.army,unitId);
-      return {...state,battleMap:{...battleMap,declared:{...battleMap.declared,[unitKey]:step.instance}},
-        dicePanel:openChargeDicePanel({player,unitId,unitName:unit.name,unitKey})};
+      const targets=eligibleChargeTargets(state,entry);
+      if(!targets.length)return chargeNotice(state,'No eligible charge targets for this mode.');
+      return {...state,battleMap:{...battleMap,...(reaction?{reaction:{...reaction,rolled:true}}:{}),declared:{...battleMap.declared,[unitKey]:step.instance}},
+        dicePanel:openChargeDicePanel({player,unitId,unitName:unit.name,unitKey,cap:reaction?.mode==='fray'?6:null})};
     }
     case 'APPLY_CHARGE_ROLL': {
       const panel=state.dicePanel,map=state.battleMap;
       if(panel?.mode!=='charge'||map.pendingCharge)return state;
       const key=panel.context.unitKey,entry=map.unitsOnMap[key],roll=panel.live.chargeInches;
       if(!entry||entry.player!==combatSide(state))return state;
-      const eligible=chargeDistances(state,entry).filter(t=>t.distance<=Math.min(12,roll)+.00001);
+      const eligible=eligibleChargeTargets(state,entry).filter(t=>t.distance<=Math.min(12,roll)+.00001);
       const targets=[...new Set(action.targets||[])];
       if(!targets.length||targets.some(k=>!eligible.some(t=>t.key===k)))return chargeNotice(state,'Choose a reachable target first.');
       const pendingCharge={key,targets,origin:entry.models,roll};
@@ -13167,7 +13375,11 @@ function guideReducer(state, action) {
       if(key && spent.includes(key))return {...state,toast:{id:'spent-'+Date.now(),message:'One Shot already spent',tone:'warn'}};
       if(panel.context.indirect && !action.confirmIndirect)return chargeNotice(state,'Confirm eligibility for indirect fire.');
       const dicePanel=dicePanelReducer(panel,action);
-      return {...state,dicePanel,battleMap:key?{...state.battleMap,spentShots:[...spent,key]}:state.battleMap};
+      const map=state.battleMap;
+      const updated=reaction?{...map,selectedWeapon:null,reaction:{...reaction,rolled:true,
+        fired:[...(reaction.fired||[]),panel.context.weapon.unitId+':'+panel.context.weapon.weaponIndex],
+        targetKey:panel.context.targetPlayer+':'+panel.context.targetUnitId}}:map;
+      return {...state,dicePanel,battleMap:key?{...updated,spentShots:[...spent,key]}:updated};
     }
     case 'DICE_CLOSE':
     case 'DICE_FREE_ROLL':
@@ -13424,7 +13636,7 @@ function guideReducer(state, action) {
       const strat = (state.stratagems?.[player] || []).find((s) => s.id === id);
       if (!strat) return state;
       const spentMap = { ...(state.stratagemSpent?.[player] || {}) };
-      if (!spentMap[usageKey]) return state;
+      if (!spentMap[usageKey] || spentMap[usageKey].reaction) return state;
       const cost = spentMap[usageKey].cost ?? Math.max(0, Number(strat.cp) || 0);
       delete spentMap[usageKey];
       return {
@@ -13543,7 +13755,7 @@ function guideReducer(state, action) {
     }
 
     case 'COMBAT_SELECT_ACTIVE': {
-      const step = state.flow[state.stepIndex];
+      const step = actionStep(state);
       if (!isCombatActionStep(step)) return state;
       const player = combatSide(state);
       const unitId = action.unitId;
@@ -13561,7 +13773,7 @@ function guideReducer(state, action) {
     }
 
     case 'COMBAT_SELECT_TARGET': {
-      const step = state.flow[state.stepIndex];
+      const step = actionStep(state);
       if (!isCombatActionStep(step)) return state;
       const activePlayer = combatSide(state);
       const enemyPlayer = activePlayer === 'player1' ? 'player2' : 'player1';
@@ -13843,7 +14055,7 @@ function guideReducer(state, action) {
           losPreview: null,
         },
       };
-      const step = state.flow[state.stepIndex];
+      const step = actionStep(state);
       const isShoot =
         step && (step.phase === 'shooting' || String(step.id || '').includes('-shoot'));
       if (isShoot && state.combat?.active && state.combat?.target) {
@@ -13970,6 +14182,13 @@ function guideReducer(state, action) {
       const group = getUnitGroupInfo(army, attachments, unitId);
       const key = mapUnitKey(player, group.groupId);
       const battleMap = state.battleMap || createEmptyBattleMap();
+      if(reaction){
+        if(key!==reaction.key && (player===reaction.player||reaction.phase==='charge'))return chargeNotice(state,'Finish the current reaction to switch units.');
+        if(player!==reaction.player && reaction.mode==='overwatch' && reaction.targetKey && key!==reaction.targetKey)
+          return chargeNotice(state,'Overwatch is locked to the first target.');
+        if(state.dicePanel?.mode==='attack' && player!==reaction.player && group.groupId!==state.combat?.target?.unitId)
+          return chargeNotice(state,'Close the attack tray before changing targets.');
+      }
       let entry = battleMap.unitsOnMap?.[key];
       // Upgrade legacy Hull/vehicle circles to Frame rectangles when datasheet has Frame.
       if (entry?.models?.length && army?.units) {
@@ -13996,7 +14215,7 @@ function guideReducer(state, action) {
           null;
       }
 
-      const step = state.flow[state.stepIndex];
+      const step = actionStep(state);
       const isCombat = isCombatActionStep(step) && entry;
       const stepPlayer = combatSide(state);
       const combat = isCombat
@@ -14050,6 +14269,7 @@ function guideReducer(state, action) {
     }
 
     case 'MAP_CLEAR_SELECTION': {
+      if(reaction)return state;
       const battleMap = state.battleMap || createEmptyBattleMap();
       return {
         ...state,
@@ -14084,7 +14304,7 @@ function guideReducer(state, action) {
 
       // Selecting a weapon during shoot/fight also sets that model group as the attacker
       let combat = state.combat;
-      const step = getCurrentStep(state);
+      const step = actionStep(state);
       if (selectedWeapon && isCombatActionStep(step) && action.player && action.unitId) {
         const stepPlayer = combatSide(state);
         if (!stepPlayer || action.player === stepPlayer) {
@@ -14123,7 +14343,7 @@ function guideReducer(state, action) {
       const entry = battleMap.unitsOnMap?.[action.unitKey];
       if (!entry) return state;
       const moveMap = new Map((action.moves || []).map((m) => [m.id, m]));
-      const charging=state.flow[state.stepIndex]?.phase==='charge';
+      const charging=actionStep(state)?.phase==='charge';
       if(charging){
         const c=battleMap.pendingCharge;
         if(!c || c.key!==action.unitKey)return chargeNotice(state,'Roll and select charge targets before moving this unit.');
@@ -14136,7 +14356,7 @@ function guideReducer(state, action) {
       const models = entry.models.map((m) => {
         const next = moveMap.get(m.id);
         if (!next) return m;
-        const step=state.flow[state.stepIndex];
+        const step=actionStep(state);
         const travelled=charging?{chargeTravel:(m.chargeTravel||0)+Math.hypot(m.x-next.x,m.y-next.y)}:step?.phase==='movement' ? {
           moveKey:step.instance,
           moved:(m.moveKey===step.instance?m.moved:0)+Math.hypot(m.x-next.x,m.y-next.y)
@@ -14150,7 +14370,7 @@ function guideReducer(state, action) {
           unitsOnMap: { ...battleMap.unitsOnMap, [action.unitKey]: { ...entry, models } },
         },
       };
-      const step = state.flow[state.stepIndex];
+      const step = actionStep(state);
       const isShoot =
         step && (step.phase === 'shooting' || String(step.id || '').includes('-shoot'));
       if (isShoot && state.combat?.active && state.combat?.target) {
@@ -14200,7 +14420,7 @@ function guideReducer(state, action) {
           selectedModelId: modelId,
         },
       };
-      const step = state.flow[state.stepIndex];
+      const step = actionStep(state);
       const isShoot =
         step && (step.phase === 'shooting' || String(step.id || '').includes('-shoot'));
       if (isShoot && state.combat?.active && state.combat?.target) {
@@ -14439,6 +14659,7 @@ function guideReducer(state, action) {
 }
 
 function combatSide(state){
+  if(state.battleMap?.reaction)return state.battleMap.reaction.player;
   const step=state.flow[state.stepIndex];
   const fight=state.battleMap?.fight;
   return step?.phase==='fight' && fight?.key===step.instance ? fight.side : flowPlayerToKey(step?.player);
@@ -14957,7 +15178,7 @@ function renderArmyRulesPanel(state) {
 }
 
 function phaseHint(state) {
-  const step = getCurrentStep(state);
+  const step = actionStep(state);
   if (!state.started) return 'Choose armies and terrain, then select who goes first.';
   if (!step) return '';
   if (step.section === 'setup') {
@@ -15037,14 +15258,17 @@ function renderSessionPanel(state) {
 function renderSimChrome(state) {
   const p1 = state.player1;
   const p2 = state.player2;
-  const step = getCurrentStep(state);
+  const step = actionStep(state);
   const turnLabel = state.started
     ? step?.turnLabel || ''
     : p1.army && p2.army
       ? 'Choose who goes first'
       : 'Load armies to begin';
   const phaseLabel = state.started ? step?.label || '' : 'Pregame';
+  const reaction=state.battleMap.reaction;
   let hint = phaseHint(state);
+  if(reaction && reaction.phase!=='charge')hint=state.combat?.target?'Select weapon and resolve attacks':'Select an enemy on the board';
+  const reactLabel=step?.phase==='movement'?'React · Overwatch':step?.phase==='charge'?'React · Intervention':'React';
   const move=state.battleMap.unitsOnMap[state.battleMap.selectedUnitKey]?.models.find(m=>m.id===state.battleMap.selectedModelId);
   if(step?.phase==='movement' && move?.moveKey===step.instance)hint=move.moved.toFixed(2)+'″ moved this phase • remaining normal move shown';
   const fight=state.battleMap.fight;
@@ -15058,6 +15282,9 @@ function renderSimChrome(state) {
     if (test) hint=w.name+' · '+(test.indirect?'Indirect fire':test.count?test.count+' eligible model(s)':test.reason)+
       (Number.isFinite(test.nearest)?' · nearest '+test.nearest.toFixed(1)+'″':'');
   }
+  if(reaction?.phase==='charge' && !state.battleMap.pendingCharge){
+    hint=reaction.rolled?'Resolve the roll or end this reaction':reaction.mode==='fray'?'Roll 2D6 · Maximum 6″':reaction.mode==='leap'?'Roll 2D6 · Target only units that charged this phase':'Declare a charge with the chosen unit';
+  }
   if(state.started && state.stepIndex===state.flow.length-1){
     const left=totalScore(p1.score),right=totalScore(p2.score);
     hint='Final VP · '+left+' – '+right+' · '+(left===right?'Tied':(left>right?p1:p2).name+' leads')+' · Review Mission or export from Table';
@@ -15069,7 +15296,7 @@ function renderSimChrome(state) {
       <div class="pro-chrome-top">
         <div class="pro-brand-block">
           <div class="sim-brand">Battle Companion</div>
-          <span class="pro-edition-badge">2.4.1 Beta</span>
+          <span class="pro-edition-badge">2.5 Beta</span>
         </div>
         <div class="pro-session-chip" title="Shared table session">
           <span class="pro-session-dot role-${esc(session.role || 'solo')}"></span>
@@ -15110,9 +15337,9 @@ function renderSimChrome(state) {
           ${
             state.started
               ? `<div class="sim-step-nav">
-            <button type="button" class="ui-icon-btn" data-action="prev-step" ${state.stepIndex === 0 ? 'disabled' : ''} aria-label="Previous step" title="Previous phase ([)">←</button>
+            <button type="button" class="ui-icon-btn" data-action="prev-step" ${reaction || state.stepIndex === 0 ? 'disabled' : ''} aria-label="Previous step" title="Previous phase ([)">←</button>
             <span class="step-counter" title="${esc(phaseLabel)}">${esc(phaseLabel)}</span>
-            <button type="button" class="ui-icon-btn" data-action="next-step" ${state.stepIndex >= state.flow.length - 1 ? 'disabled' : ''} aria-label="Next step" title="Next phase (])">→</button>
+            <button type="button" class="ui-icon-btn" data-action="next-step" ${reaction || state.stepIndex >= state.flow.length - 1 ? 'disabled' : ''} aria-label="Next step" title="Next phase (])">→</button>
           </div>`
               : `<div class="pro-phase-idle">${esc(phaseLabel)}</div>`
           }
@@ -15137,13 +15364,15 @@ function renderSimChrome(state) {
         </div>
       </div>
       <div class="pro-context-bar">
-        <span class="pro-context-label">Now</span>
-        <span class="pro-context-hint">${step?.phase==='fight' ? `<select aria-label="Fight step" data-fight-stage>${['Pile in','Fights First','Remaining fights','Consolidate','End fight'].map(t=>`<option ${t===fightStage?'selected':''}>${t}</option>`).join('')}</select>
+        ${reaction?`<strong class="reaction-active">P${esc(reaction.player.at(-1))} · ${esc(reaction.label)}</strong>
+          <button class="ui-btn ui-btn-primary" data-action="end-reaction" ${state.battleMap.pendingCharge?'disabled':''}>${reaction.rolled?'End reaction':'Cancel reaction'}</button>`:
+          state.started && step?.player?`<button class="ui-btn reaction-trigger" data-action="react">${reactLabel}</button>`:'<span class="pro-context-label">Now</span>'}
+        <span class="pro-context-hint">${!reaction && step?.phase==='fight' ? `<select aria-label="Fight step" data-fight-stage>${['Pile in','Fights First','Remaining fights','Consolidate','End fight'].map(t=>`<option ${t===fightStage?'selected':''}>${t}</option>`).join('')}</select>
           <button class="ui-btn" data-action="fight-side">P${combatSide(state)==='player1'?1:2} acting · Switch</button> ${sw && state.combat?.target?esc(hint):'Pick fighter → target → Roll fight'}` : esc(hint)}</span>
         ${renderRollAttacksBtn(state,blocked)}
         ${renderChargeRollBtn(state)}
         <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="dice-open-generic" title="Ad hoc dice tray">Dice</button>
-        <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="dice-open-advance" title="Advance: +D6 to Move">Advance</button>
+        <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="dice-open-advance" ${reaction?'hidden':''} title="Advance: +D6 to Move">Advance</button>
         <button class="ui-btn ui-btn-tiny" data-action="move-mode" aria-pressed="${moveUnitMode}">Drag: ${moveUnitMode?'Unit':'Model'}</button>
         <button class="ui-btn ui-btn-tiny" data-action="show-control" aria-pressed="${showControl}">OC</button>
         <button class="ui-btn ui-btn-tiny" data-action="synapse" aria-pressed="${showSynapse}">Synapse</button>
@@ -15383,15 +15612,15 @@ function renderSimShockBtn(state, playerKey, unitId) {
 }
 
 function renderRollAttacksBtn(state,blocked) {
-  const step = getCurrentStep(state);
+  const step = actionStep(state);
   if (!isCombatActionStep(step)) return '';
   if (!state.combat?.active?.unitId || !state.combat?.target?.unitId) return '';
   const isFight = String(step?.id || '').endsWith('-fight') || step?.phase === 'fight';
-  return `<button type="button" class="ui-btn ui-btn-primary dice-open-attack-btn" data-action="dice-open-attack" title="Roll attacks with visual dice">${blocked ? 'Review exception' : isFight ? 'Roll fight' : 'Roll attacks'}</button>`;
+  return `<button type="button" class="ui-btn ui-btn-primary dice-open-attack-btn" data-action="dice-open-attack" title="Roll attacks with visual dice">${blocked && state.battleMap.reaction?.mode==='overwatch'?'Check target':blocked ? 'Review exception' : isFight ? 'Roll fight' : 'Roll attacks'}</button>`;
 }
 
 function renderChargeRollBtn(state) {
-  const step = getCurrentStep(state);
+  const step = actionStep(state);
   const isCharge = step?.phase === 'charge' || String(step?.id || '').includes('-charge');
   if (!isCharge) return '';
   const entry = state.battleMap?.selectedUnitKey
@@ -15447,7 +15676,7 @@ function renderDatasheetPanel(state, playerKey, unitId, role) {
   const selectedWeapon = state.battleMap?.selectedWeapon || null;
   // Active shooter / general selection can pick weapons for range rings; targets show profiles read-only.
   const showWeaponPick = role === 'active' || role === 'selected';
-  const step = getCurrentStep(state);
+  const step = actionStep(state);
   const isFightAction =
     isCombatActionStep(step) &&
     (step?.phase === 'fight' || String(step?.id || '').endsWith('-fight'));
@@ -15532,7 +15761,7 @@ function renderDatasheetPanel(state, playerKey, unitId, role) {
 
 /** Side datasheet drawers — same edge as the unit's army (P1 left / P2 right). */
 function renderMapDatasheetDock(state) {
-  const step = getCurrentStep(state);
+  const step = actionStep(state);
   const panels = [];
 
   if (isCombatActionStep(step) && state.combat) {
@@ -15574,7 +15803,7 @@ function parseWeaponRange(rangeStr) {
 }
 
 function getSelectedRadii(state) {
-  const step = getCurrentStep(state);
+  const step = actionStep(state);
   const bm = state.battleMap;
   if (!bm) return [];
 
@@ -16057,6 +16286,9 @@ function bindBattleSimEvents(root, state, dispatch) {
     stage.onchange=()=>choose(combatSide(state));
     onTool('fight-side',()=>choose(combatSide(state)==='player1'?'player2':'player1'));
   }
+  onTool('react',()=>openReactions(state,dispatch));
+  onTool('end-reaction',()=>dispatch({type:'END_REACTION'}));
+  root.querySelectorAll('[data-reaction-side]').forEach(button=>button.onclick=()=>openReactions(state,dispatch,button.dataset.reactionSide));
   onTool('edit-board',()=>editBattlefield(state,dispatch));
   onTool('link-table',()=>dispatch({type:'LINK_TABLE',pass:true}));
   onTool('link-settings',()=>dispatch({type:'LINK_TABLE'}));
@@ -16900,7 +17132,7 @@ try {
   state = guideReducer(state, { type: 'RESTORE' });
 
   const undo = [];
-  const tracked = /^(ADJUST_SCORE|FIGHT_CHOICE|TOGGLE_BATTLE_READY|ADJUST_UNIT_WOUNDS|TOGGLE_BATTLE_SHOCK|SET_MISSION|MAP_MOVE_MODELS|MAP_ROTATE_MODEL|MAP_DEPLOY_UNIT|MAP_WITHDRAW_UNIT|MAP_FLIP_HORIZONTAL|MAP_ROTATE_90|MAP_RESET_ORIENTATION|MAP_ADD_SPECIAL_MARKER|MAP_MOVE_SPECIAL|MAP_REMOVE_SPECIAL_MARKER|SPEND_STRATAGEM|UNSPEND_STRATAGEM|NEXT_STEP|PREV_STEP|GOTO_STEP|SET_MAP_LAYOUT|SET_LEADER_ATTACHMENT|TOGGLE_UNIT_DEAD|TOGGLE_UNIT_USED|SET_HULL|APPLY_ADVANCE|APPLY_CHARGE_ROLL|FINISH_CHARGE|CANCEL_CHARGE)$/;
+  const tracked = /^(BEGIN_REACTION|END_REACTION|ADJUST_SCORE|FIGHT_CHOICE|TOGGLE_BATTLE_READY|ADJUST_UNIT_WOUNDS|TOGGLE_BATTLE_SHOCK|SET_MISSION|MAP_MOVE_MODELS|MAP_ROTATE_MODEL|MAP_DEPLOY_UNIT|MAP_WITHDRAW_UNIT|MAP_FLIP_HORIZONTAL|MAP_ROTATE_90|MAP_RESET_ORIENTATION|MAP_ADD_SPECIAL_MARKER|MAP_MOVE_SPECIAL|MAP_REMOVE_SPECIAL_MARKER|SPEND_STRATAGEM|UNSPEND_STRATAGEM|NEXT_STEP|PREV_STEP|GOTO_STEP|SET_MAP_LAYOUT|SET_LEADER_ATTACHMENT|TOGGLE_UNIT_DEAD|TOGGLE_UNIT_USED|SET_HULL|APPLY_ADVANCE|APPLY_CHARGE_ROLL|FINISH_CHARGE|CANCEL_CHARGE)$/;
   let saveTimer = null;
 
   function flushSave() {
@@ -16966,8 +17198,10 @@ try {
     }
     if(state.dicePanel?.open && /^DICE_OPEN_/.test(action.type) &&
       !confirm('Replace the open dice tray and its current results?'))return;
+    if(state.battleMap.reaction && /^(NEXT_STEP|PREV_STEP|GOTO_STEP|FIGHT_CHOICE|SET_MAP_LAYOUT|MAP_WITHDRAW_UNIT|LOAD_ARMY|CLEAR_ARMY)$/.test(action.type))
+      return dispatch({type:'SHOW_TOAST',message:'End the reaction before changing the phase or table.',tone:'warn'});
     const pending=state.dicePanel;
-    const leaving=/^(NEXT_STEP|PREV_STEP|GOTO_STEP|FIGHT_CHOICE|DICE_CLOSE|SET_MAP_LAYOUT|MAP_WITHDRAW_UNIT|LOAD_ARMY|CLEAR_ARMY)$/.test(action.type);
+    const leaving=/^(END_REACTION|NEXT_STEP|PREV_STEP|GOTO_STEP|FIGHT_CHOICE|DICE_CLOSE|SET_MAP_LAYOUT|MAP_WITHDRAW_UNIT|LOAD_ARMY|CLEAR_ARMY)$/.test(action.type);
     if(leaving && !action.declined && pending?.open && (pending.mode==='charge' || (pending.mode==='attack' &&
        pending.stage!=='weapon' && (pending.stage!=='done'||pending.applyResult?.woundsApplied)))){
       if(!confirm(pending.mode==='charge'?'Abandon this charge? The declaration stays spent.':'Discard these dice and any unapplied damage? Cancel to resume.'))return;
@@ -17012,6 +17246,8 @@ try {
       }
       const changes=[];
       if (exception) changes.push(exception);
+      if(action.type==='BEGIN_REACTION' && state.battleMap.reaction && !previous.battleMap.reaction)changes.push(state.battleMap.reaction.label+' · '+action.player);
+      if(action.type==='END_REACTION' && !state.battleMap.reaction && previous.battleMap.reaction)changes.push(previous.battleMap.reaction.rolled?'Reaction ended':'Reaction cancelled');
       if (action.type==='SET_MISSION') for (const a of action.awards||[]) changes.push(a.reason);
       if (action.type==='FIGHT_CHOICE') changes.push(action.stage+' • '+action.side);
       if(action.type==='FINISH_CHARGE' && !state.battleMap.pendingCharge)changes.push('Charge completed');

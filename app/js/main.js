@@ -39,7 +39,7 @@ try {
   state = guideReducer(state, { type: 'RESTORE' });
 
   const undo = [];
-  const tracked = /^(ADJUST_SCORE|FIGHT_CHOICE|TOGGLE_BATTLE_READY|ADJUST_UNIT_WOUNDS|TOGGLE_BATTLE_SHOCK|SET_MISSION|MAP_MOVE_MODELS|MAP_ROTATE_MODEL|MAP_DEPLOY_UNIT|MAP_WITHDRAW_UNIT|MAP_FLIP_HORIZONTAL|MAP_ROTATE_90|MAP_RESET_ORIENTATION|MAP_ADD_SPECIAL_MARKER|MAP_MOVE_SPECIAL|MAP_REMOVE_SPECIAL_MARKER|SPEND_STRATAGEM|UNSPEND_STRATAGEM|NEXT_STEP|PREV_STEP|GOTO_STEP|SET_MAP_LAYOUT|SET_LEADER_ATTACHMENT|TOGGLE_UNIT_DEAD|TOGGLE_UNIT_USED|SET_HULL|APPLY_ADVANCE|APPLY_CHARGE_ROLL|FINISH_CHARGE|CANCEL_CHARGE)$/;
+  const tracked = /^(BEGIN_REACTION|END_REACTION|ADJUST_SCORE|FIGHT_CHOICE|TOGGLE_BATTLE_READY|ADJUST_UNIT_WOUNDS|TOGGLE_BATTLE_SHOCK|SET_MISSION|MAP_MOVE_MODELS|MAP_ROTATE_MODEL|MAP_DEPLOY_UNIT|MAP_WITHDRAW_UNIT|MAP_FLIP_HORIZONTAL|MAP_ROTATE_90|MAP_RESET_ORIENTATION|MAP_ADD_SPECIAL_MARKER|MAP_MOVE_SPECIAL|MAP_REMOVE_SPECIAL_MARKER|SPEND_STRATAGEM|UNSPEND_STRATAGEM|NEXT_STEP|PREV_STEP|GOTO_STEP|SET_MAP_LAYOUT|SET_LEADER_ATTACHMENT|TOGGLE_UNIT_DEAD|TOGGLE_UNIT_USED|SET_HULL|APPLY_ADVANCE|APPLY_CHARGE_ROLL|FINISH_CHARGE|CANCEL_CHARGE)$/;
   let saveTimer = null;
 
   function flushSave() {
@@ -105,8 +105,10 @@ try {
     }
     if(state.dicePanel?.open && /^DICE_OPEN_/.test(action.type) &&
       !confirm('Replace the open dice tray and its current results?'))return;
+    if(state.battleMap.reaction && /^(NEXT_STEP|PREV_STEP|GOTO_STEP|FIGHT_CHOICE|SET_MAP_LAYOUT|MAP_WITHDRAW_UNIT|LOAD_ARMY|CLEAR_ARMY)$/.test(action.type))
+      return dispatch({type:'SHOW_TOAST',message:'End the reaction before changing the phase or table.',tone:'warn'});
     const pending=state.dicePanel;
-    const leaving=/^(NEXT_STEP|PREV_STEP|GOTO_STEP|FIGHT_CHOICE|DICE_CLOSE|SET_MAP_LAYOUT|MAP_WITHDRAW_UNIT|LOAD_ARMY|CLEAR_ARMY)$/.test(action.type);
+    const leaving=/^(END_REACTION|NEXT_STEP|PREV_STEP|GOTO_STEP|FIGHT_CHOICE|DICE_CLOSE|SET_MAP_LAYOUT|MAP_WITHDRAW_UNIT|LOAD_ARMY|CLEAR_ARMY)$/.test(action.type);
     if(leaving && !action.declined && pending?.open && (pending.mode==='charge' || (pending.mode==='attack' &&
        pending.stage!=='weapon' && (pending.stage!=='done'||pending.applyResult?.woundsApplied)))){
       if(!confirm(pending.mode==='charge'?'Abandon this charge? The declaration stays spent.':'Discard these dice and any unapplied damage? Cancel to resume.'))return;
@@ -151,6 +153,8 @@ try {
       }
       const changes=[];
       if (exception) changes.push(exception);
+      if(action.type==='BEGIN_REACTION' && state.battleMap.reaction && !previous.battleMap.reaction)changes.push(state.battleMap.reaction.label+' · '+action.player);
+      if(action.type==='END_REACTION' && !state.battleMap.reaction && previous.battleMap.reaction)changes.push(previous.battleMap.reaction.rolled?'Reaction ended':'Reaction cancelled');
       if (action.type==='SET_MISSION') for (const a of action.awards||[]) changes.push(a.reason);
       if (action.type==='FIGHT_CHOICE') changes.push(action.stage+' • '+action.side);
       if(action.type==='FINISH_CHARGE' && !state.battleMap.pendingCharge)changes.push('Charge completed');

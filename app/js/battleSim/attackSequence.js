@@ -272,7 +272,7 @@ function applySituationalContext(context) {
   }
   return {
     ...context,
-    needHit: skillForWeapon(context.weapon,context.kind) + ((context.indirect||context.coverBonus) && context.kind==='ranged' && !abilities.ignoresCover ? 1 : 0),
+    needHit: context.snapShot?6:skillForWeapon(context.weapon,context.kind) + ((context.indirect||context.coverBonus) && context.kind==='ranged' && !abilities.ignoresCover ? 1 : 0),
     modelCount: firers,
     weaponAbilities: abilities,
     damage,
@@ -350,7 +350,7 @@ function startHitStage(context, attackCountOverride = null) {
       : gatherAttackDiceCount(ctx0.attacksStat, firers);
   const { total: attackCount, notes: extraNotes } = computeExtraAttackNotes(ctx0, base);
   const abilities = ctx0.weaponAbilities;
-  const hitMod = abilities.heavy && ctx0.heavyBonus ? 1 : 0;
+  const hitMod = !ctx0.snapShot && abilities.heavy && ctx0.heavyBonus ? 1 : 0;
   const ctx = { ...ctx0, modelCount: firers, attackCount };
   const save = ctx.saveProfile;
   const abilityLine = abilities.labels?.length ? `Keywords: ${abilities.labels.join(', ')}.` : '';
@@ -475,7 +475,7 @@ export function openAdvanceDicePanel() {
 }
 
 /** 2D6 charge roll for a selected unit — total becomes charge move inches. */
-export function openChargeDicePanel({ player, unitId, unitName, unitKey } = {}) {
+export function openChargeDicePanel({ player, unitId, unitName, unitKey, cap } = {}) {
   const a = rollD6();
   const b = rollD6();
   const total = a + b;
@@ -489,7 +489,7 @@ export function openChargeDicePanel({ player, unitId, unitName, unitKey } = {}) 
       unitId,
       unitName: unitName || 'Unit',
       unitKey,
-      label: 'Charge roll',
+      cap, label: cap?'Into the Fray · max 6″':'Charge roll',
       need: null,
     },
     pool: [createDie(a), createDie(b)],
@@ -497,7 +497,7 @@ export function openChargeDicePanel({ player, unitId, unitName, unitKey } = {}) 
     summary: { chargeInches: total },
     log: [
       `Charge roll for ${unitName || 'unit'}: 2D6.`,
-      `Rolled ${a}+${b}=${total}" — that is this unit’s charge move this phase.`,
+      `Rolled ${a}+${b}=${total}" — ${cap?'capped at 6″ for Into the Fray':'charge distance'}.`,
     ],
   });
 }
@@ -524,6 +524,7 @@ function stageModifier(panel) {
 }
 
 function indirectFloor(panel){
+  if(panel.stage==='hit' && panel.context?.snapShot)return 6;
   return panel.stage==='hit' && panel.context?.indirect ? (panel.context.spotted?4:6) : 0;
 }
 
@@ -561,7 +562,9 @@ function withAnnotated(panel) {
   }
   if (panel.mode === 'charge') {
     const activeDice = (panel.pool || []).filter((d) => !d.removed);
-    const chargeInches = activeDice.reduce((s, d) => s + Number(d.value || 0), 0);
+    const modifier=Number(panel.modifier)||0;
+    const total=activeDice.reduce((s,d)=>s+Number(d.value||0),0)+modifier;
+    const chargeInches=Math.max(0,Math.min(panel.context.cap||Infinity,total));
     return {
       ...panel,
       summary: { ...panel.summary, chargeInches },
@@ -571,7 +574,7 @@ function withAnnotated(panel) {
         critical: 0,
         fail: 0,
         active: activeDice.length,
-        modifier: 0,
+        modifier,
         chargeInches,
       },
     };
@@ -747,6 +750,8 @@ function orderedSaves(panel, previous) {
 }
 
 export function dicePanelReducer(panel, action) {
+  if(panel?.context?.snapShot && ((panel.stage==='hit' && action.type==='DICE_SET_MODIFIER')||
+     (action.type==='DICE_SET_ATTACK_OPTION'&&['heavyBonus','coverBonus'].includes(action.key))))return panel;
   if(panel && indirectFloor(panel) && action.type.startsWith('DICE_REROLL'))return panel;
   if (
     !panel &&
@@ -899,7 +904,7 @@ export function dicePanelReducer(panel, action) {
         attacksStat: weapon.a || '1',
         modelCount: firers,
         strength,
-        needHit: skillForWeapon(weapon, kind),
+        needHit: panel.context.snapShot?6:skillForWeapon(weapon, kind),
         needWound,
         ap: parseStatNumber(weapon.ap, 0) || 0,
         damage: weapon.d || '1',

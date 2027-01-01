@@ -18,6 +18,7 @@ battleSim\layoutTransform.js
 battleSim\layouts.js
 battleSim\battleLos.js
 battleSim\checks.js
+battleSim\reactions.js
 battleSim\mission.js
 battleSim\editor.js
 battleSim\mapView.js
