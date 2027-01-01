@@ -1,5 +1,5 @@
 /**
- * Floating 40k dice tray — click removes, right-click selects for reroll, add dice, drag to move.
+ * Floating 40k dice tray — tap to select, add dice, drag to move.
  */
 
 function esc(s) {
@@ -50,7 +50,7 @@ function trayStageNeed(panel) {
 
 function rulesStrip(panel) {
   if (panel.mode === 'charge') {
-    return `<span>2D6 charge roll</span><span>Total = charge move (M) this phase</span><span>Must end in Engagement Range</span><span>Click = remove · Right-click = select</span>`;
+    return `<span>2D6 charge roll</span><span>Total = charge move (M) this phase</span><span>Must end in Engagement Range</span><span>Tap dice to select</span>`;
   }
   if (panel.stage === 'gather') {
     const expr = panel.context?.attackExpr;
@@ -59,33 +59,33 @@ function rulesStrip(panel) {
         ? `+${expr.mod} per firer`
         : `${expr.mod} per firer`
       : 'no modifier';
-    return `<span>A is ${esc(expr?.label || 'random')}</span><span>${esc(mod)}</span><span>Total = dice sum + mod</span><span>Click = remove · Right-click = select</span>`;
+    return `<span>A is ${esc(expr?.label || 'random')}</span><span>${esc(mod)}</span><span>Total = dice sum + mod</span><span>Tap dice to select</span>`;
   }
   if (panel.stage === 'save') {
-    return `<span>1s always fail</span><span>AP modifies armor</span><span>Invuln ignores AP</span><span>Click = remove · Right-click = select</span>`;
+    return `<span>1s always fail</span><span>AP modifies armor</span><span>Invuln ignores AP</span><span>Tap dice to select</span>`;
   }
   if (panel.stage === 'fnp') {
-    return `<span>Per damage point</span><span>Success ignores that point</span><span>Click = remove · Right-click = select</span>`;
+    return `<span>Per damage point</span><span>Success ignores that point</span><span>Tap dice to select</span>`;
   }
   if (panel.mode === 'advance') {
-    return `<span>1D6 added to Move</span><span>Click = remove · Right-click = select · Add die if needed</span>`;
+    return `<span>1D6 added to Move</span><span>Tap dice to select</span>`;
   }
   if (panel.stage === 'hit') {
     const ab = panel.context?.weaponAbilities;
     const bits = ['<span>1s always fail</span>', '<span>6s always critical</span>'];
     if (ab?.sustainedHits) bits.push(`<span>Sustained Hits ${esc(ab.sustainedHits)}</span>`);
     if (ab?.lethalHits) bits.push('<span>Lethal Hits (crit → auto-wound)</span>');
-    bits.push('<span>Click = remove · Right-click = select</span>');
+    bits.push('<span>Tap dice to select</span>');
     return bits.join('');
   }
   if (panel.stage === 'wound') {
     const ab = panel.context?.weaponAbilities;
     const bits = ['<span>1s always fail</span>', '<span>6s always critical</span>'];
     if (ab?.devastatingWounds) bits.push('<span>Devastating Wounds (crit → skip save)</span>');
-    bits.push('<span>Click = remove · Right-click = select</span>');
+    bits.push('<span>Tap dice to select</span>');
     return bits.join('');
   }
-  return `<span>Click = remove</span><span>Right-click = select for reroll</span><span>Add die anytime</span>`;
+  return `<span>Tap dice to select them for rerolls</span>`;
 }
 
 function successLabel(panel) {
@@ -110,11 +110,26 @@ export function renderDiceRollerPanel(state) {
   const ctx = panel.context || {};
   const pos = panel.pos || { x: 24, y: 120 };
 
+  const free=panel.mode==='generic';
+  const fixed=['charge','advance','battleshock'].includes(panel.mode);
+  const editable=!['weapon','done','apply'].includes(panel.stage);
+  const active=(panel.pool||[]).filter(d=>!d.removed);
+  const selected=active.filter(d=>d.selected).length;
+  const faces=active[0]?.faces||ctx.faces||6;
+  const sum=active.reduce((n,d)=>n+d.value,0);
+  const targets=n=>Array.from({length:n-1},(_,i)=>'<option value="'+(i+2)+'" '+(need===i+2?'selected':'')+'>'+(i+2)+'+</option>').join('');
+  const builder=free?`<form class="pool-builder">
+    <label>Dice<input type="number" min="1" max="200" value="${Math.min(200,active.length||1)}" required name="count"></label>
+    <label>Type<select name="faces"><option value="6">D6</option><option value="3" ${faces===3?'selected':''}>D3</option></select></label>
+    <label>Target<select name="need">${targets(faces)}</select></label>
+    <button type="submit" class="ui-btn ui-btn-primary">Roll pool</button>
+    <div>${[1,2,5,10,20,40].map(n=>`<button class="ui-btn" type="submit" value="${n}" formnovalidate>${n}×</button>`).join('')}</div>
+    </form>`:'';
   const diceHtml = (panel.pool || [])
     .filter((d) => !d.removed)
     .map(
       (d) => `
-      <button type="button" class="${dieClass(d)}" data-action="dice-die" data-die-id="${esc(d.id)}" title="Click remove · Right-click select (${d.value})">
+      <button type="button" class="${dieClass(d)}" data-action="dice-die" data-die-id="${esc(d.id)}" aria-pressed="${!!d.selected}" title="Toggle selection (${d.value})" ${editable?'':'disabled'}>
         <span class="dice-value">${esc(d.value)}</span>
         ${d.critical ? '<span class="dice-tag">CRIT</span>' : ''}
         ${!d.critical && d.success ? `<span class="dice-tag">${panel.stage === 'save' ? 'SV' : panel.stage === 'fnp' ? 'FNP' : 'OK'}</span>` : ''}
@@ -233,6 +248,7 @@ export function renderDiceRollerPanel(state) {
   const showMods =
     panel.stage !== 'weapon' &&
     panel.stage !== 'gather' &&
+    panel.mode !== 'battleshock' &&
     panel.mode !== 'advance' &&
     panel.mode !== 'charge';
 
@@ -306,7 +322,7 @@ export function renderDiceRollerPanel(state) {
       : '';
 
   return `
-    <div class="dice-float" data-dice-float="1" style="left:${Number(pos.x) || 24}px;top:${Number(pos.y) || 120}px" role="dialog" aria-labelledby="dice-panel-title">
+    <div class="dice-float" data-dice-float="1" style="left:${Number(pos.x) || 0}px;top:${Number(pos.y) || 0}px" role="dialog" aria-labelledby="dice-panel-title">
       <div class="dice-panel-header" data-dice-drag="1">
         <div>
           <h2 id="dice-panel-title">${esc(stageTitle(panel))}</h2>
@@ -314,7 +330,7 @@ export function renderDiceRollerPanel(state) {
             ${
               panel.mode === 'attack'
                 ? `${esc(ctx.attackerName)} → ${esc(ctx.targetName)}${ctx.weaponName ? ` · ${esc(ctx.weaponName)}` : ''}`
-                : esc(ctx.unitName || ctx.label || '')
+                : free ? active.length+'D'+faces : esc(ctx.unitName || ctx.label || '')
             }
             ${need != null ? ` · Need <strong>${esc(need)}+</strong>` : ''}
             ${panel.stage === 'save' && saveMod ? ` · Mod <strong>${saveMod > 0 ? '+' : ''}${esc(saveMod)}</strong>` : ''}
@@ -325,7 +341,8 @@ export function renderDiceRollerPanel(state) {
         <button type="button" class="unit-modal-close" data-action="dice-close" aria-label="Close">×</button>
       </div>
       <div class="dice-panel-body">
-        <div class="dice-rules-strip">${rulesStrip(panel)}</div>
+        ${builder}
+        ${editable?'<div class="dice-rules-strip">'+rulesStrip(panel)+'</div>':''}
         ${panel.stage==='save' && ctx.damageTargets?.length>1 ? '<p>Rolls resolve lowest first. Preview uses the first group. Remaining saves follow the current model.</p>' : ''}
         ${weaponPicker}
         ${optionsHtml}
@@ -349,7 +366,8 @@ export function renderDiceRollerPanel(state) {
         }
         ${
           panel.stage !== 'weapon'
-            ? `<div class="dice-live-stats">
+            ? `<div class="dice-live-stats" aria-live="polite">
+            ${free?'<span>Total '+sum+'</span>':''}
             ${
               panel.mode === 'battleshock'
                 ? `<span class="${panel.summary?.success ? 'tone-good' : 'tone-bad'}">${panel.summary?.success ? 'Test passed' : 'Test failed'}</span>`
@@ -374,12 +392,17 @@ export function renderDiceRollerPanel(state) {
         }
         ${summaryBits.length ? `<div class="dice-summary">${summaryBits.map((b) => `<span>${esc(b)}</span>`).join('')}</div>` : ''}
         <div class="dice-actions">
-          <button type="button" class="ui-btn ui-btn-ghost" data-action="dice-add-die" title="Add one D6">+ Die</button>
-          <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="dice-add-die" data-count="5">+5</button>
-          <button type="button" class="ui-btn ui-btn-ghost" data-action="dice-reroll-selected">Reroll selected</button>
-          <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="dice-select-all">Select all</button>
-          <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="dice-clear-select">Clear</button>
-          <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="dice-reroll-all">Reroll all</button>
+          ${editable?`
+            <button type="button" class="ui-btn" data-action="dice-reroll-selected" ${selected?'':'disabled'}>Reroll selected (${selected})</button>
+            <button type="button" class="ui-btn" data-action="dice-select-all">Select all</button>
+            <button type="button" class="ui-btn" data-action="dice-clear-select" ${selected?'':'disabled'}>Clear</button>
+            <button type="button" class="ui-btn" data-group="ones">Select 1s</button>
+            ${!fixed && panel.stage!=='gather'?'<button type="button" class="ui-btn" data-group="fails">Select failures</button>':''}
+            ${panel.mode!=='battleshock'?'<button type="button" class="ui-btn" data-action="dice-reroll-all">Reroll all</button>':''}
+            ${!fixed?`<button type="button" class="ui-btn" data-action="dice-add-die">+ Die</button>
+              <button type="button" class="ui-btn" data-action="dice-add-die" data-count="5">+5</button>
+              <button type="button" class="ui-btn ui-btn-danger" data-action="dice-remove-selected" ${selected?'':'disabled'}>Remove selected</button>`:''}
+          `:''}
           ${
             panel.mode === 'battleshock'
               ? `<button type="button" class="ui-btn ui-btn-primary" data-action="dice-reroll-ld">Reroll ${panel.context.count || 2}D6</button>
@@ -437,9 +460,36 @@ export function bindDiceRollerEvents(root, state, dispatch) {
   const panelEl = root.querySelector('[data-dice-float]');
   if (!panelEl) return;
 
-  root.querySelector('[data-action="dice-close"]')?.addEventListener('click', () =>
-    dispatch({ type: 'DICE_CLOSE' }),
-  );
+  const fit=(x,y)=>{
+    panelEl.style.left=Math.max(0,Math.min(x,innerWidth-panelEl.offsetWidth-4))+'px';
+    panelEl.style.top=Math.max(0,Math.min(y,innerHeight-panelEl.offsetHeight-4))+'px';
+  };
+  fit(parseFloat(panelEl.style.left),parseFloat(panelEl.style.top));
+  panelEl.querySelectorAll('[data-action="dice-close"]').forEach(el=>el.onclick=()=>dispatch({type:'DICE_CLOSE'}));
+  const form=panelEl.querySelector('.pool-builder');
+  if(form){
+    const {count,faces,need}=form.elements;
+    faces.onchange=()=>{
+      const n=Number(faces.value),value=Math.min(n,Number(need.value));
+      need.replaceChildren(...Array.from({length:n-1},(_,i)=>new Option((i+2)+'+',i+2)));
+      need.value=value;
+    };
+    need.onchange=()=>{
+      const current=state.dicePanel;
+      if(Number(faces.value)===(current.context.faces||6)){
+        const draft=count.value;
+        dispatch({type:'DICE_SET_TARGET',need:Number(need.value)});
+        const updated=root.querySelector('.pool-builder input');
+        if(updated)updated.value=draft;
+      }
+    };
+    form.onsubmit=e=>{
+      e.preventDefault();
+      dispatch({type:'DICE_FREE_ROLL',count:Number(e.submitter?.value||count.value),faces:Number(faces.value),need:Number(need.value)});
+    };
+  }
+  panelEl.querySelectorAll('[data-group]').forEach(el=>el.onclick=()=>dispatch({type:'DICE_SELECT_GROUP',group:el.dataset.group}));
+  panelEl.querySelector('[data-action=dice-remove-selected]')?.addEventListener('click',()=>dispatch({type:'DICE_REMOVE_SELECTED'}));
 
   // Drag from header — does not lock the board
   const handle = panelEl.querySelector('[data-dice-drag]');
@@ -461,8 +511,7 @@ export function bindDiceRollerEvents(root, state, dispatch) {
       if (!dragging) return;
       const x = Math.max(0, e.clientX - ox);
       const y = Math.max(0, e.clientY - oy);
-      panelEl.style.left = `${x}px`;
-      panelEl.style.top = `${y}px`;
+      fit(x,y);
     });
     const endDrag = (e) => {
       if (!dragging) return;
@@ -483,7 +532,7 @@ export function bindDiceRollerEvents(root, state, dispatch) {
   root.querySelectorAll('[data-action="dice-die"]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.preventDefault();
-      dispatch({ type: 'DICE_REMOVE_DIE', dieId: btn.dataset.dieId });
+      dispatch({ type: 'DICE_TOGGLE_DIE', dieId: btn.dataset.dieId });
     });
     btn.addEventListener('contextmenu', (e) => {
       e.preventDefault();

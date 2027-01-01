@@ -466,7 +466,7 @@ export function openGenericDicePanel({ count = 1, need = 4, label = 'Ad hoc roll
         ? ['Advance: roll 1D6 and add that many inches to the unit’s Move.']
         : resolvedMode === 'charge'
           ? ['Charge: roll 2D6. That total is this unit’s charge move (M) for the Charge phase.']
-          : [`${label}: add dice as needed. Click a die to remove · right-click to select for reroll.`],
+          : [`${label}: add dice as needed. Select dice to reroll or remove.`],
   });
 }
 
@@ -549,6 +549,11 @@ function withAnnotated(panel) {
         gatherLabel: expr.label,
       },
     };
+  }
+  if(panel.mode==='battleshock'){
+    const active=panel.pool.filter(d=>!d.removed);
+    const total=active.reduce((n,d)=>n+d.value,0),need=panel.context.need;
+    return {...panel,summary:{total,need,success:total>=need},live:{active:active.length,need}};
   }
   if (panel.mode === 'charge') {
     const activeDice = (panel.pool || []).filter((d) => !d.removed);
@@ -752,6 +757,26 @@ export function dicePanelReducer(panel, action) {
     case 'DICE_CLOSE':
       return null;
 
+    case 'DICE_FREE_ROLL': {
+      if(panel.mode!=='generic')return panel;
+      const count=Math.max(1,Math.min(200,Math.trunc(Number(action.count))||1));
+      const faces=action.faces===3?3:6;
+      const need=Math.max(2,Math.min(faces,Math.trunc(Number(action.need))||4));
+      const pool=createDicePool(count,faces);
+      const next=withAnnotated({...panel,pool,context:{...panel.context,need,faces}});
+      const result=count+'D'+faces+' · '+need+'+ · '+next.live.success+' passed · total '+pool.reduce((n,d)=>n+d.value,0);
+      return {...next,log:[...(panel.log||[]).slice(-49),result]};
+    }
+    case 'DICE_SET_TARGET': {
+      if(panel.mode!=='generic')return panel;
+      const need=Number(action.need);
+      if(!Number.isInteger(need)||need<2||need>(panel.context.faces||6))return panel;
+      return withAnnotated({...panel,context:{...panel.context,need}});
+    }
+    case 'DICE_SELECT_GROUP': {
+      const pool=panel.pool.map(d=>({...d,selected:!d.removed && (action.group==='fails'?d.success===false:d.value===1)}));
+      return {...panel,pool};
+    }
     case 'DICE_SET_POS': {
       const x = Number(action.x);
       const y = Number(action.y);
@@ -783,7 +808,7 @@ export function dicePanelReducer(panel, action) {
       const faces =
         panel.stage === 'gather'
           ? panel.context?.attackExpr?.faces || 6
-          : panel.pool?.find((d) => !d.removed)?.faces || 6;
+          : panel.pool?.find((d) => !d.removed)?.faces || panel.context?.faces || 6;
       let pool = panel.pool || [];
       for (let i = 0; i < n; i++) pool = [...pool, createDie(null, faces)];
       return withAnnotated({

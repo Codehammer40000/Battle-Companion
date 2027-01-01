@@ -109,10 +109,10 @@ export function openMission(state,dispatch) {
     link.rel='noopener noreferrer';
   }
   const guide=node(dlg,'article');
-  node(guide,'strong','GDM 2026 · 11th edition');
+  node(guide,'strong','11th edition · Mission references');
   reference(guide,'Primaries','primary-missions');
   reference(guide,'Secondaries','secondary-missions');
-  node(dlg,'p','Choose both primaries to see each player’s mission. Links open GDM in a new tab. Check the card side and scoring limits there.');
+  node(dlg,'p','Choose both primaries to see each player’s mission. References open in a new tab. Check the card side and scoring limits there.');
   const matchup=node(dlg,'section');
   const layoutTools=node(dlg,'div');
   function showPair(){
@@ -136,21 +136,21 @@ export function openMission(state,dispatch) {
     const pair=players.map(side=>mission.choices?.[side]);
     if(pair.every(n=>primaryChoices.includes(n))){
       const route=pair.map(v=>v.toLowerCase().replaceAll(' ','-')).join('/');
-      reference(layoutTools,'GDM · view layouts 1–3','layouts/'+route);
+      reference(layoutTools,'View layouts 1–3','layouts/'+route);
       const codes=['TH','PF','RE','PA','DI'];
       const tags=pair.map(n=>codes[primaryChoices.indexOf(n)]).sort().join('-');
       const matches=BUILTIN_LAYOUTS.filter(l=>l.diagram
         ? [...l.pair].sort().join('|')===[...pair].sort().join('|')
         : l.source?.split(' ')[2]?.split('-').slice(0,2).sort().join('-')===tags);
       if(matches.length){
-        node(layoutTools,'p','Local boards for this pairing · check orientation and revision against GDM. Diagrams require manual visibility checks.');
+        node(layoutTools,'p','Local boards for this pairing · check orientation and revision against the reference. Diagrams require manual visibility checks.');
         for(const l of matches)button(layoutTools,l.name,()=>{
           if(!confirm('Apply mission settings and switch board? Existing models keep their coordinates.'))return;
           dlg.addEventListener('close',()=>dispatch({type:'SET_MAP_LAYOUT',layoutId:l.id}),{once:true});
           dlg.close();
         });
       }else node(layoutTools,'p','No local board for this pairing. Use the reference above or import a board.');
-    }else reference(layoutTools,'Browse GDM layouts','layouts');
+    }else reference(layoutTools,'Browse layouts','layouts');
   }
   showPair();
   node(dlg,'p','Primary notes and custom scoring conditions');
@@ -203,7 +203,7 @@ export function openMission(state,dispatch) {
       if (!deck) {
         const picker=node(box,'select');
         picker.setAttribute('aria-label','Secondary reference for '+side);
-        picker.add(new Option('Select a GDM reference…',''));
+        picker.add(new Option('Select a secondary…',''));
         for(const [name,info] of secondaryLinks){
           picker.add(new Option(name+(info.fixed?' · Fixed':''),name));
         }
@@ -230,7 +230,7 @@ export function openMission(state,dispatch) {
           if (!input.value.trim()) return input.focus();
           const list=input.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
           const conflicts=list.filter(x=>secondaryLinks.get(x)?.fixed===false);
-          if(mode==='fixed' && conflicts.length && !confirm('GDM does not mark these titles as fixed: '+conflicts.join(', ')+'. Use custom choices anyway?'))return;
+          if(mode==='fixed' && conflicts.length && !confirm('These missions are not marked fixed: '+conflicts.join(', ')+'. Use custom choices anyway?'))return;
           mission[side+'Draft']=input.value;
           mission[side]=newDeck(input.value,mode);
           paint();

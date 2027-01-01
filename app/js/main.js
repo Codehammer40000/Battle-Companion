@@ -103,6 +103,8 @@ try {
       dispatch({type:'SHOW_TOAST',message:'Ask for control or disconnect before changing this table.',tone:'warn'});
       return;
     }
+    if(state.dicePanel?.open && /^DICE_OPEN_/.test(action.type) &&
+      !confirm('Replace the open dice tray and its current results?'))return;
     const previous=state;
     let exception='';
     if (action.type==='NEXT_STEP') {
@@ -178,7 +180,27 @@ try {
       return;
     }
 
+    const oldTray=root.querySelector('.dice-tray');
+    const oldPanel=root.querySelector('.dice-float');
+    const panelScroll=oldPanel?.scrollTop, trayScroll=oldTray?.scrollTop;
+    const draft=oldPanel?.querySelector('.pool-builder');
+    const previousCount=previous.dicePanel?.live?.active;
+    const preserveDraft=draft && (Number(draft.elements.count.value)!==previousCount ||
+      Number(draft.elements.faces.value)!==(previous.dicePanel?.context?.faces||6));
+    const sameStage=state.dicePanel?.stage===previous.dicePanel?.stage && !/^DICE_OPEN_/.test(action.type);
     renderGuide(root, state, dispatch);
+    if(oldPanel && sameStage){
+      const tray=root.querySelector('.dice-tray'), panel=root.querySelector('.dice-float');
+      const form=panel?.querySelector('.pool-builder');
+      if(form && preserveDraft && action.type!=='DICE_FREE_ROLL'){
+        form.elements.count.value=draft.elements.count.value;
+        form.elements.faces.value=draft.elements.faces.value;
+        form.elements.faces.onchange();
+        form.elements.need.value=draft.elements.need.value;
+      }
+      if(panel)panel.scrollTop=panelScroll;
+      if(tray && oldTray)tray.scrollTop=trayScroll;
+    }
   }
 
   function isTypingTarget(el) {
@@ -191,6 +213,9 @@ try {
     if (document.querySelector('dialog[open]') || isTypingTarget(e.target)) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
 
+    if(e.key==='Escape' && state.dicePanel?.open){
+      e.preventDefault();dispatch({type:'DICE_CLOSE'});return;
+    }
     if (e.key === ']' || e.key === 'ArrowRight') {
       if (!state.started) return;
       e.preventDefault();

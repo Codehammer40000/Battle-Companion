@@ -1226,6 +1226,9 @@ export function guideReducer(state, action) {
     }
 
     case 'DICE_CLOSE':
+    case 'DICE_FREE_ROLL':
+    case 'DICE_SET_TARGET':
+    case 'DICE_SELECT_GROUP':
     case 'DICE_SET_MODIFIER':
     case 'DICE_SET_POS':
     case 'DICE_TOGGLE_DIE':

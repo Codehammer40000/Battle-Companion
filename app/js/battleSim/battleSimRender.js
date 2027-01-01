@@ -65,7 +65,7 @@ let armyDrawersBootstrapped = false;
  * Closes at / after "Begin the Battle".
  */
 function shouldForceArmyDrawers(state) {
-  if (!state?.started) return true;
+  if (!state?.started) return false;
   const step = state.flow?.[state.stepIndex];
   if (step?.section !== 'setup') return false;
   return step.id !== 'setup-begin';
@@ -73,7 +73,8 @@ function shouldForceArmyDrawers(state) {
 
 function openBothArmyDrawers() {
   openArmyDrawers.add('player1');
-  openArmyDrawers.add('player2');
+  if(innerWidth>800)openArmyDrawers.add('player2');
+  else openArmyDrawers.delete('player2');
 }
 
 function bootstrapArmyDrawers(state) {
@@ -87,17 +88,16 @@ function isArmyDrawerOpen(playerKey, state) {
   return openArmyDrawers.has(playerKey);
 }
 
-/** Keep lists visible while mustering / deploying; close at Begin the Battle. */
+// Set the default only when crossing the setup boundary.
+let lastDrawerPhase;
 function syncArmyDrawersToPhase(state) {
   bootstrapArmyDrawers(state);
-  if (shouldForceArmyDrawers(state)) openBothArmyDrawers();
-  else if (state.started) {
-    const step = state.flow?.[state.stepIndex];
-    if (step?.id === 'setup-begin' || step?.section !== 'setup') {
-      // Arrived at Begin the Battle or battle rounds — free the map
-      openArmyDrawers.clear();
-    }
-  }
+  const phase=!state.started?'lobby':shouldForceArmyDrawers(state)?'deployment':'battle';
+  if(innerWidth<=800 && openArmyDrawers.size>1)openArmyDrawers.delete('player2');
+  if (phase===lastDrawerPhase) return;
+  lastDrawerPhase=phase;
+  if (phase==='deployment') openBothArmyDrawers();
+  else openArmyDrawers.clear();
 }
 
 function esc(s) {
@@ -237,7 +237,7 @@ function renderArmyRulesPanel(state) {
 
 function phaseHint(state) {
   const step = getCurrentStep(state);
-  if (!state.started) return 'Load both armies, choose first turn, then Begin Battle.';
+  if (!state.started) return 'Choose armies and terrain, then select who goes first.';
   if (!step) return '';
   if (step.section === 'setup') {
     if (step.id === 'setup-deploy') return 'Open army drawers · Deploy units into zones · Drag to place.';
@@ -344,7 +344,7 @@ function renderSimChrome(state) {
       <div class="pro-chrome-top">
         <div class="pro-brand-block">
           <div class="sim-brand">Battle Companion</div>
-          <span class="pro-edition-badge">2.1 Beta</span>
+          <span class="pro-edition-badge">2.2 Beta</span>
         </div>
         <div class="pro-session-chip" title="Shared table session">
           <span class="pro-session-dot role-${esc(session.role || 'solo')}"></span>
@@ -439,15 +439,32 @@ function rosterSummary(state,side) {
   return `<p class="armystat ${over?'over':''}">${esc(a.name)} · ${a.units.length} units · ${a.points}${limit?'/'+limit:''} pts ${over?'· '+(a.points-limit)+' over limit':''}</p>`;
 }
 
+let previewBoard=false;
 function renderSimPregame(state) {
+  if(state.started)previewBoard=false;
+  if(previewBoard)return '<button class="ui-btn ui-btn-primary return-setup" data-setup-preview>Return to setup</button>';
   if (state.started) return '';
   const canStart = !!(state.player1.army && state.player2.army);
   return `
     <div class="sim-pregame">
       <div class="sim-pregame-inner">
-        <h3>Start battle</h3>
-        <p class="sim-pregame-hint">${canStart?'Confirm the armies and select first turn.':'Load both New Recruit JSON files with the player controls above.'}</p>
-        ${[rosterSummary(state,'player1'),rosterSummary(state,'player2')].join('')}
+        <div class="setup-kicker">LOCAL TABLE &nbsp; / &nbsp; MATCH SETUP</div>
+        <h3>Prepare the battlefield</h3>
+        <p class="sim-pregame-hint">Choose a New Recruit JSON file for each player.</p>
+        <div class="setup-rosters">
+          ${['player1','player2'].map((side,i)=>`<button type="button" data-roster="${side}">
+            <small>PLAYER ${i+1}</small>
+            ${rosterSummary(state,side)||'<span class="setup-plus">＋</span>'}
+            <span>${state[side].army?'Replace roster':'Load roster'}</span>
+          </button>`).join('')}
+        </div>
+        <div class="setup-board">
+          <button class="ui-btn" data-setup-mission>Mission &amp; terrain</button>
+          <button class="ui-btn" data-setup-preview>Preview board ↗</button>
+        </div>
+        <label class="setup-layout">Battlefield
+          <select data-setup-layout>${[...getAllLayouts().filter(l=>l.id!==state.battleMap.embedded?.id),...(state.battleMap.embedded?[state.battleMap.embedded]:[])].map(l=>`<option value="${esc(l.id)}" ${l.id===state.battleMap.layoutId?'selected':''}>${esc(l.name)}</option>`).join('')}</select>
+        </label>
         <div class="first-turn-picker sim-first-turn">
           <h4>Who goes first?</h4>
           <div class="first-turn-options">
@@ -584,7 +601,12 @@ function renderSimArmyList(state, playerKey) {
         </div>
       </div>
       <div class="sim-army-panel-body">
-        ${renderArmyRulesContent(army)}
+        <div class="roster-tools">
+          <input type="search" placeholder="Find unit…" aria-label="Find unit for ${esc(army.name)}">
+          <select aria-label="Filter units"><option value="">All units</option><option value="deploy">To deploy</option><option value="board">On board</option>${checklistOn?'<option value="ready">Not acted</option>':''}<option value="dead">Destroyed</option></select>
+          <small aria-live="polite"></small>
+        </div>
+        <details class="roster-rules"><summary>Army &amp; detachment rules</summary>${renderArmyRulesContent(army)}</details>
         <div class="sim-unit-list">${units}</div>
       </div>
     </aside>`;
@@ -1170,6 +1192,16 @@ export function renderBattleSim(root, state, dispatch) {
   }
 
   const drawerOpen = isArmyDrawerOpen('player1', state) || isArmyDrawerOpen('player2', state);
+  const drawerState=new Map();
+  for(const tools of root.querySelectorAll('.roster-tools')){
+    const parent=tools.closest('aside'),body=tools.parentElement;
+    drawerState.set(parent.dataset.player,{
+      army:parent.querySelector('h3').textContent,
+      text:tools.querySelector('input').value,mode:tools.querySelector('select').value,
+      scroll:body.scrollTop,open:body.querySelector('.roster-rules').open,
+      focus:document.activeElement===tools.querySelector('input'),
+    });
+  }
   const mapBodyExtras = `
     ${renderSimArmyList(state, 'player1')}
     ${renderSimArmyList(state, 'player2')}
@@ -1204,6 +1236,35 @@ export function renderBattleSim(root, state, dispatch) {
     </div>`;
 
   bindBattleSimEvents(root, state, dispatch);
+  for(const tools of root.querySelectorAll('.roster-tools')){
+    const body=tools.parentElement,parent=tools.closest('aside');
+    const input=tools.querySelector('input'),select=tools.querySelector('select');
+    const rows=[...body.querySelectorAll('.sim-unit-row')];
+    const filter=()=>{
+      let matches=0;
+      for(const row of rows){
+        const dead=row.classList.contains('is-dead');
+        const deployed=!!row.querySelector('[data-action=map-withdraw-unit]');
+        const mode=select.value;
+        const visible=row.querySelector('strong').textContent.toLowerCase().includes(input.value.toLowerCase().trim()) &&
+          (!mode || (mode==='dead'?dead:!dead && (mode==='board'?deployed:mode==='deploy'?!deployed:!row.classList.contains('has-acted'))));
+        row.hidden=!visible;
+        if(visible)matches++;
+      }
+      tools.querySelector('small').textContent=matches?matches+' / '+rows.length:'No units match';
+    };
+    input.oninput=select.onchange=()=>{filter();body.scrollTop=0;};
+    const saved=drawerState.get(parent.dataset.player);
+    if(saved?.army===parent.querySelector('h3').textContent){
+      input.value=saved.text;
+      select.value=saved.mode;
+      if(select.selectedIndex<0)select.selectedIndex=0;
+      body.querySelector('.roster-rules').open=saved.open;
+      if(saved.focus && parent.classList.contains('is-open'))input.focus({preventScroll:true});
+    }
+    filter();
+    if(saved?.army===parent.querySelector('h3').textContent)body.scrollTop=saved.scroll;
+  }
   bindDiceRollerEvents(root, state, dispatch);
   rebuildModelElementIndex(root.querySelector('.battle-map-svg'));
   scheduleToastClear(dispatch, state.toast);
@@ -1276,6 +1337,26 @@ function bindBattleSimEvents(root, state, dispatch) {
     ['move-mode',()=>moveUnitMode=!moveUnitMode],['show-control',()=>showControl=!showControl],
     ['synapse',()=>showSynapse=!showSynapse],['hints',()=>showHints=!showHints]
   ]) onTool(name,()=>{toggle();dispatch({type:'REFRESH_VIEW'});});
+  const rosterInput=side=>root.querySelector('input[data-action=load-army][data-player='+side+']');
+  root.querySelectorAll('[data-roster]').forEach(el=>{
+    el.onclick=()=>rosterInput(el.dataset.roster)?.click();
+    el.ondragover=e=>{e.preventDefault();el.classList.add('drag-over');};
+    el.ondragleave=()=>el.classList.remove('drag-over');
+    el.ondrop=e=>{
+      e.preventDefault();el.classList.remove('drag-over');
+      const files=e.dataTransfer.files;
+      if(files.length!==1)return dispatch({type:'SHOW_TOAST',message:'Drop one roster per player.',tone:'warn'});
+      const input=rosterInput(el.dataset.roster);
+      input.files=files;input.dispatchEvent(new Event('change'));
+    };
+  });
+  root.querySelector('[data-setup-preview]')?.addEventListener('click',()=>{
+    previewBoard=!previewBoard;
+    if(previewBoard)openArmyDrawers.clear();
+    dispatch({type:'REFRESH_VIEW'});
+  });
+  root.querySelector('[data-setup-mission]')?.addEventListener('click',()=>openMission(state,dispatch));
+  root.querySelector('[data-setup-layout]')?.addEventListener('change',e=>dispatch({type:'SET_MAP_LAYOUT',layoutId:e.target.value}));
   root.querySelector('[data-action="start-game"]')?.addEventListener('click', () => {
     if (root.querySelector('.armystat.over') && !confirm('A roster exceeds its points limit. Start a casual game anyway?')) return;
     openBothArmyDrawers();
@@ -1289,8 +1370,6 @@ function bindBattleSimEvents(root, state, dispatch) {
     dispatch({ type: 'NEXT_STEP' });
   });
   root.querySelector('[data-action="prev-step"]')?.addEventListener('click', () => {
-    const prev = state.flow?.[state.stepIndex - 1];
-    if (prev?.section === 'setup' && prev.id !== 'setup-begin') openBothArmyDrawers();
     dispatch({ type: 'PREV_STEP' });
   });
   root.querySelector('[data-action="save-game"]')?.addEventListener('click', () => {
@@ -1322,9 +1401,13 @@ function bindBattleSimEvents(root, state, dispatch) {
     btn.addEventListener('click', () => {
       const player = btn.dataset.player;
       if (!player) return;
+      if(!state[player].army)return rosterInput(player)?.click();
       bootstrapArmyDrawers(state);
       if (openArmyDrawers.has(player)) openArmyDrawers.delete(player);
-      else openArmyDrawers.add(player);
+      else {
+        if(innerWidth<=800)openArmyDrawers.clear();
+        openArmyDrawers.add(player);
+      }
       syncArmyDrawerUi();
     });
   });
@@ -1354,6 +1437,7 @@ function bindBattleSimEvents(root, state, dispatch) {
           alert('Failed to load roster: ' + err.message);
         }
       };
+      reader.onerror=()=>dispatch({type:'SHOW_TOAST',message:'Could not read the roster file.',tone:'warn'});
       reader.readAsText(file);
       e.target.value = '';
     });
@@ -1410,7 +1494,7 @@ function bindBattleSimEvents(root, state, dispatch) {
     dispatch({ type: 'DICE_OPEN_ATTACK' }),
   );
   root.querySelector('[data-action="dice-open-generic"]')?.addEventListener('click', () =>
-    dispatch({ type: 'DICE_OPEN_GENERIC', count: 1, need: 4, label: 'Ad hoc roll' }),
+    dispatch({ type: 'DICE_OPEN_GENERIC', count: 1, need: 4, label: 'Free roll' }),
   );
   root.querySelector('[data-action="dice-open-advance"]')?.addEventListener('click', () =>
     dispatch({ type: 'DICE_OPEN_ADVANCE' }),

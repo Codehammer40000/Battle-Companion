@@ -154,3 +154,19 @@ for(const board of BUILTIN_LAYOUTS.slice(1)){
 }
 assert.equal(checked,210);
 console.log('210 feature links, transformed boards, 12 diagrams and footprint vs wall tests passed');
+
+let free=guideReducer(createInitialGuideState(),{type:'DICE_OPEN_GENERIC'});
+const freeAction=action=>{free=guideReducer(free,action);return free.dicePanel};
+const quick=freeAction({type:'DICE_FREE_ROLL',count:120,faces:3,need:3});
+assert.equal(quick.pool.length,120);
+assert.ok(quick.pool.every(d=>d.value>=1 && d.value<=3 && d.faces===3));
+assert.deepEqual(freeAction({type:'DICE_SET_TARGET',need:2}).pool.map(d=>d.value),quick.pool.map(d=>d.value));
+assert.ok(freeAction({type:'DICE_SELECT_GROUP',group:'fails'}).pool.every(d=>d.selected===(d.value===1)));
+const left=freeAction({type:'DICE_REMOVE_SELECTED'});
+assert.equal(left.live.active,quick.pool.filter(d=>d.value!==1).length);
+assert.equal(freeAction({type:'DICE_FREE_ROLL',count:9999,faces:6,need:4}).pool.length,200);
+const ld=openBattleShockDicePanel({unit:{name:'Test'},need:7,count:2});
+const changed=dicePanelReducer({...ld,summary:{success:false,total:2},pool:ld.pool.map(d=>({...d,value:5}))},{type:'DICE_SELECT_ALL'});
+assert.equal(changed.summary.total,10);
+assert.equal(changed.summary.success,true);
+console.log('Dice pools, selection, target changes and Battle-shock totals passed');
