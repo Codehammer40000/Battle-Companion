@@ -7056,7 +7056,7 @@ function sampleRotatedRect(model, n = 24) {
 
 function sampleModelPerimeter(model, n = 28) {
   if (model?.shape === 'oval') {
-    const a = model.rotation * Math.PI/180;
+    const a = (model.rotation||0) * Math.PI/180;
     return sampleCircle(0,0,1,n).map(({x,y}) => ({
       x:model.x+(x*model.widthIn*Math.cos(a)-y*model.lengthIn*Math.sin(a))/2,
       y:model.y+(x*model.widthIn*Math.sin(a)+y*model.lengthIn*Math.cos(a))/2
@@ -7282,43 +7282,212 @@ function firstObstructionAlongRay(from,to,layout,attackerModel,losCtx=null,opts=
   return hit;
 }
 
-function rayBetweenModels(attacker, targetModel, layout, losCtx, opts = {}) {
-  const samples = opts.perimeterSamples || 16;
-  const tSamples = sampleModelPerimeter(targetModel, samples);
-  // Also try toward center for peeking edges
-  tSamples.push({ x: targetModel.x, y: targetModel.y });
+// Rule 06.01. Test a 1 mm wide sight line in board inches. The centre
+// direction is a fast first try. Each hull can independently expose an edge.
+const sightRadius = 0.5 / 25.4;
+const sightResolution = sightRadius / 2;
 
-  let bestClear = null;
-  let bestBlocked = null;
-
-  for (const to of tSamples) {
-    const from = edgePointOnModel(attacker, to);
-    const hit = firstObstructionAlongRay(from, to, layout, attacker, losCtx, {targetModel});
-    const dist = distance(from, to);
-    if (!hit) {
-      if (!bestClear || dist < bestClear.dist) {
-        bestClear = { from, to, dist, blocked: false, targetModelId: targetModel.id };
-      }
-    } else {
-      const travel = hit.t * dist;
-      if (!bestBlocked || travel > bestBlocked.travel) {
-        bestBlocked = {
-          from,
-          to: hit.point,
-          blocked: true,
-          travel,
-          targetModelId: targetModel.id,
-        };
-      }
-    }
-  }
-
-  return bestClear || bestBlocked;
+function sightSide(a,b,p) {
+  return (b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x);
 }
 
+function sightNear(p,a,b,limit=sightRadius**2) {
+  const dx=b.x-a.x,dy=b.y-a.y;
+  const t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy||1)));
+  return (p.x-a.x-t*dx)**2+(p.y-a.y-t*dy)**2 < limit;
+}
+
+function sightBlockers(ctx,a,b) {
+  const insideA=occupiedAreas(ctx,a),insideB=occupiedAreas(ctx,b);
+  const blockers=[];
+  const reach=m=>Math.max(m.radiusIn||0,Math.hypot(m.widthIn||0,m.lengthIn||0)/2)+sightRadius;
+  const ra=reach(a),rb=reach(b);
+  const left=Math.min(a.x-ra,b.x-rb),right=Math.max(a.x+ra,b.x+rb);
+  const top=Math.min(a.y-ra,b.y-rb),bottom=Math.max(a.y+ra,b.y+rb);
+  function add(shape){
+    const box=shape.bounds;
+    if(box && (box.x>right||box.y>bottom||box.x+box.w<left-.02||box.y+box.h<top-.02))return;
+    const points=losBoundary(shape);
+    const edges=[];
+    for(let i=0,j=points.length-1;i<points.length;j=i++){
+      const u=points[j],v=points[i];
+      if(Math.max(u.x,v.x)<left||Math.min(u.x,v.x)>right||
+         Math.max(u.y,v.y)<top||Math.min(u.y,v.y)>bottom||distance(u,v)<1e-9)continue;
+      edges.push({u,v});
+    }
+    blockers.push({shape,edges});
+  }
+  for(const wall of ctx.walls)add(wall);
+  for(const area of ctx.obscuring)if(!insideA.has(area.id)&&!insideB.has(area.id))add(area);
+  return blockers;
+}
+
+function sightHit(from,to,blockers) {
+  for(const {shape,edges} of blockers){
+    if(pointInFeature(from,shape))return {shape,edges};
+    for(const edge of edges){
+      const {u,v}=edge;
+      if((sightSide(u,v,from)*sightSide(u,v,to)<0 && sightSide(from,to,u)*sightSide(from,to,v)<0) ||
+         sightNear(u,from,to)||sightNear(v,from,to)||sightNear(from,u,v)||sightNear(to,u,v))return edge;
+    }
+  }
+  return null;
+}
+
+// Bound a curved arc by its endpoints and the intersection of their tangents.
+// The four straight hull edges start exactly at the rotated vehicle corners.
+function sightPatches(model,ctx){
+  if(ctx.patches.has(model))return ctx.patches.get(model);
+  const angle=(Number(model.rotation)||0)*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);
+  const rect=model.shape==='rect' && model.widthIn>0 && model.lengthIn>0;
+  const oval=model.shape==='oval' && model.widthIn>0 && model.lengthIn>0;
+  const w=rect||oval?model.widthIn/2:model.radiusIn||0;
+  const h=rect||oval?model.lengthIn/2:model.radiusIn||0;
+  const world=(x,y)=>({x:model.x+x*w*c-y*h*s,y:model.y+x*w*s+y*h*c});
+  function patch(a,b,start,span){
+    const phi=start+span/2;
+    const mid=rect?lerp(a,b,.5):world(Math.cos(phi),Math.sin(phi));
+    const k=1/Math.cos(span/2);
+    const bounds=rect?[a,b]:[a,b,world(k*Math.cos(phi),k*Math.sin(phi))];
+    const size=rect?distance(a,b):span*Math.max(w,h);
+    let halves;
+    return {mid,bounds,size,split(){
+      return halves ||= [patch(a,mid,start,span/2),patch(mid,b,phi,span/2)];
+    }};
+  }
+  const corners=[world(-1,-1),world(1,-1),world(1,1),world(-1,1)];
+  const patches=corners.map((p,i)=>{
+    const t=i*Math.PI/2;
+    const at=r=>world(Math.cos(r),Math.sin(r));
+    return rect?patch(p,corners[(i+1)%4],0,0):patch(at(t),at(t+Math.PI/2),t,Math.PI/2);
+  });
+  ctx.patches.set(model,patches);
+  return patches;
+}
+
+// If a single edge cuts every connection between the two bounding polygons,
+// it cuts every ray between those patches. Otherwise refine both endpoints.
+function sightScreened(a,b,hit){
+  const {u,v}=hit;
+  if(!u){
+    // The origin lies inside a blocker. Ignore the whole patch only if
+    // the patch cannot reach its boundary, even with a different target.
+    return hit.edges.every(e=>!sightNear(a.mid,e.u,e.v,a.size*a.size));
+  }
+  if(a.bounds.every(p=>sightNear(p,u,v)) || b.bounds.every(p=>sightNear(p,u,v)))return true;
+  const dir=Math.sign(sightSide(u,v,a.mid));
+  if(!dir || a.bounds.some(p=>dir*sightSide(u,v,p)<0) ||
+     b.bounds.some(p=>dir*sightSide(u,v,p)>0))return false;
+  // Bound the clearance using the shortest possible projection of a
+  // connecting ray. Only allow a rounded end cap if its projection falls
+  // between the endpoints for all such rays.
+  const d=distance(a.mid,b.mid);
+  if(!d)return false;
+  const dx=(b.mid.x-a.mid.x)/d,dy=(b.mid.y-a.mid.y)/d;
+  const offset=p=>p.x*dx+p.y*dy;
+  const gap=Math.min(...b.bounds.map(offset))-Math.max(...a.bounds.map(offset));
+  const margin=Math.max(0,gap)*sightRadius;
+  let nearU=false,nearV=false;
+  for(const p of a.bounds)for(const q of b.bounds){
+    const left=dir*sightSide(p,q,u),right=dir*sightSide(p,q,v);
+    if(left>=margin || right<=-margin)return false;
+    nearU ||= left>=0;
+    nearV ||= right<=0;
+  }
+  function between(t){
+    for(const p of a.bounds)for(const q of b.bounds){
+      const x=q.x-p.x,y=q.y-p.y;
+      if(a.bounds.some(v=>(t.x-v.x)*x+(t.y-v.y)*y<0) ||
+         b.bounds.some(v=>(v.x-t.x)*x+(v.y-t.y)*y<0))return false;
+    }
+    return true;
+  }
+  if((nearU&&!between(u))||(nearV&&!between(v)))return false;
+  return true;
+}
+
+// Fast rejection for large units behind a continuous wall or footprint.
+// Any connected boundary crossing the entire corridor between the two
+// enclosing discs separates the models, even when the boundary bends.
+function spansSightCorridor(a,b,blockers){
+  const d=distance(a,b);
+  const radius=m=>Math.max(m.radiusIn||0,Math.hypot(m.widthIn||0,m.lengthIn||0)/2);
+  const lo=radius(a),hi=d-radius(b),extent=Math.max(lo,radius(b));
+  if(hi<=lo || !extent)return false;
+  const dx=(b.x-a.x)/d,dy=(b.y-a.y)/d;
+  for(const {shape} of blockers){
+    const points=losBoundary(shape);
+    let above=false,below=false;
+    // Start at a vertex outside the slab so a chain can wrap at index zero.
+    const along=p=>(p.x-a.x)*dx+(p.y-a.y)*dy;
+    const offset=points.findIndex(p=>along(p)<lo||along(p)>hi);
+    for(let i=0;i<points.length;i++){
+      const j=(i+Math.max(offset,0))%points.length;
+      const u=points[j],v=points[(j+1)%points.length];
+      const x=along(u),y=along(v);
+      if(x<lo||x>hi)above=below=false;
+      if(Math.max(x,y)<lo||Math.min(x,y)>hi)continue;
+      const l=sightSide(a,b,u)/d,r=sightSide(a,b,v)/d;
+      const clipped=(t,value)=>{
+        if(t>=lo && t<=hi)return value;
+        return l+(r-l)*((t<lo?lo:hi)-x)/(y-x);
+      };
+      const start=clipped(x,l),end=clipped(y,r);
+      above ||= Math.max(start,end)>=extent;
+      below ||= Math.min(start,end)<=-extent;
+      if(above&&below)return true;
+    }
+  }
+  return false;
+}
+
+function rayBetweenModels(attacker,targetModel,layout,ctx) {
+  const blockers=sightBlockers(ctx,attacker,targetModel);
+  const clear=(from,to)=>({from,to,dist:distance(from,to),blocked:false,targetModelId:targetModel.id});
+  const from=edgePointOnModel(attacker,targetModel),to=edgePointOnModel(targetModel,attacker);
+  const first=sightHit(from,to,blockers);
+  if(!first)return clear(from,to);
+  if(spansSightCorridor(attacker,targetModel,blockers))
+    return clippedSight(from,to,layout,attacker,ctx,targetModel);
+  const starts=sightPatches(attacker,ctx),ends=sightPatches(targetModel,ctx);
+  // A common separating edge can rule out a whole model pair immediately.
+  const hull=(mid,patches)=>({mid,bounds:patches.flatMap(p=>p.bounds)});
+  if(first.u && sightScreened(hull(attacker,starts),hull(targetModel,ends),first))
+    return clippedSight(from,to,layout,attacker,ctx,targetModel);
+  let best=null;
+  // Test corners and side midpoints first, including corner-to-corner peeks.
+  for(const a of starts)for(const b of ends){
+    for(const p of [a.bounds[0],a.mid])for(const q of [b.bounds[0],b.mid]){
+      if((!best||distance(p,q)<best.dist)&&!sightHit(p,q,blockers))best=clear(p,q);
+    }
+  }
+  if(best)return best;
+  function search(a,b){
+    const hit=sightHit(a.mid,b.mid,blockers);
+    if(!hit)return clear(a.mid,b.mid);
+    if(Math.max(a.size,b.size)<=sightResolution || sightScreened(a,b,hit))return null;
+    if(a.size>=b.size){
+      const [left,right]=a.split();
+      return search(left,b)||search(right,b);
+    }
+    const [left,right]=b.split();
+    return search(a,left)||search(a,right);
+  }
+  for(const a of starts)for(const b of ends){
+    const ray=search(a,b);
+    if(ray)return ray;
+  }
+  return clippedSight(from,to,layout,attacker,ctx,targetModel);
+}
+
+function clippedSight(from,to,layout,attacker,ctx,targetModel){
+  const hit=firstObstructionAlongRay(from,to,layout,attacker,ctx,{targetModel});
+  const end=hit?.point||to;
+  return {from,to:end,blocked:true,travel:distance(from,end),targetModelId:targetModel.id};
+}
 /**
  * Compute shoot-phase LoS preview: one ray + which attacker models can see.
- * Uses a layout terrain cache and cheaper sampling for live map preview.
+ * Uses the same visibility search as shooting eligibility.
  * @returns {{
  *   lines: Array<{from,to,blocked,distanceIn?:number,attackerModelId?}>,
  *   anyClear: boolean,
@@ -7333,9 +7502,10 @@ function computeBattleLos(state, shooterKey, targetKey) {
   const layout = getActiveBattleLayout(state.battleMap);
   if (layout.diagram) return null;
   const losCtx = getLosLayoutContext(layout);
-  const previewOpts = { perimeterSamples: 12 };
-  const attackerModels = shooter.models;
-  const targetModels = target.models;
+  losCtx.patches=new WeakMap();
+  const deployed=m=>m.x>=0 && m.x<=layout.width && m.y>=0 && m.y<=layout.height;
+  const attackerModels = shooter.models.filter(deployed);
+  const targetModels = target.models.filter(deployed);
 
   const canSeeModelIds = [];
   let bestClear = null;
@@ -7344,8 +7514,12 @@ function computeBattleLos(state, shooterKey, targetKey) {
   for (const atk of attackerModels) {
     let modelClear = null;
     let modelBlocked = null;
-    for (const tgt of targetModels) {
-      const ray = rayBetweenModels(atk, tgt, layout, losCtx, previewOpts);
+    // Once a clear shot exists, skip targets that cannot shorten the preview.
+    const reach=m=>Math.max(m.radiusIn||0,Math.hypot(m.widthIn||0,m.lengthIn||0)/2);
+    const lowerBound=m=>distance(atk,m)-reach(atk)-reach(m);
+    for (const tgt of [...targetModels].sort((a,b)=>lowerBound(a)-lowerBound(b))) {
+      if(modelClear && lowerBound(tgt)>=modelClear.dist)break;
+      const ray = rayBetweenModels(atk, tgt, layout, losCtx);
       if (!ray) continue;
       if (!ray.blocked) {
         if (!modelClear || ray.dist < modelClear.dist) {
@@ -7407,7 +7581,7 @@ function computeLosFromCombat(state) {
 // Perimeter to perimeter, in board inches. Curved hulls use a polygon approximation.
 function boundary(m) {
   if (m.shape !== 'rect') return sampleModelPerimeter(m, 48);
-  const a = m.rotation * Math.PI/180;
+  const a = (m.rotation||0) * Math.PI/180;
   return [[-1,-1],[1,-1],[1,1],[-1,1]].map(([x,y]) => ({
     x:m.x+(x*m.widthIn*Math.cos(a)-y*m.lengthIn*Math.sin(a))/2,
     y:m.y+(x*m.widthIn*Math.sin(a)+y*m.lengthIn*Math.cos(a))/2,
@@ -7487,7 +7661,7 @@ function checkAttack(state) {
     const nearest=Math.min(...pool.map(r=>r.distance));
     const candidates=pool.filter(r=>r.distance<=range+0.00001 && r.visible);
     const indirect=!melee && !candidates.length && /indirect fire/i.test(weapon.keywords||'') && nearest<=range;
-    const reason=!Number.isFinite(nearest)?'Check placement on the board':
+    const reason=candidates.length ? '' : !Number.isFinite(nearest)?'Check placement on the board':
       !Number.isFinite(range)?'Unknown range':nearest>range+0.00001?'Out of range':layout.diagram?'Diagram only — confirm line of sight manually':'No clear line in range';
     return {areaCover,count:indirect?pool.filter(r=>r.distance<=range).length:candidates.length,indirect,reason,nearest,range};
   };
@@ -8233,7 +8407,7 @@ function renderLos(los) {
       if (blocked || line.distanceIn == null) return seg;
       const midX = toPx((line.from.x + line.to.x) / 2);
       const midY = toPx((line.from.y + line.to.y) / 2);
-      const text = formatInches(line.distanceIn);
+      const text = 'LoS '+formatInches(line.distanceIn);
       if (!text) return seg;
       return `${seg}<text x="${midX}" y="${midY}" text-anchor="middle" dominant-baseline="middle" fill="#ff1a1a" stroke="#fff" stroke-width="3.5" paint-order="stroke" font-size="12" font-weight="700">${esc(text)}</text>`;
     })
@@ -14895,7 +15069,7 @@ function renderSimChrome(state) {
       <div class="pro-chrome-top">
         <div class="pro-brand-block">
           <div class="sim-brand">Battle Companion</div>
-          <span class="pro-edition-badge">2.4 Beta</span>
+          <span class="pro-edition-badge">2.4.1 Beta</span>
         </div>
         <div class="pro-session-chip" title="Shared table session">
           <span class="pro-session-dot role-${esc(session.role || 'solo')}"></span>

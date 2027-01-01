@@ -4,7 +4,7 @@ import { computeBattleLos, sampleModelPerimeter, modelTouchesArea, losEntry } fr
 // Perimeter to perimeter, in board inches. Curved hulls use a polygon approximation.
 function boundary(m) {
   if (m.shape !== 'rect') return sampleModelPerimeter(m, 48);
-  const a = m.rotation * Math.PI/180;
+  const a = (m.rotation||0) * Math.PI/180;
   return [[-1,-1],[1,-1],[1,1],[-1,1]].map(([x,y]) => ({
     x:m.x+(x*m.widthIn*Math.cos(a)-y*m.lengthIn*Math.sin(a))/2,
     y:m.y+(x*m.widthIn*Math.sin(a)+y*m.lengthIn*Math.cos(a))/2,
@@ -84,7 +84,7 @@ export function checkAttack(state) {
     const nearest=Math.min(...pool.map(r=>r.distance));
     const candidates=pool.filter(r=>r.distance<=range+0.00001 && r.visible);
     const indirect=!melee && !candidates.length && /indirect fire/i.test(weapon.keywords||'') && nearest<=range;
-    const reason=!Number.isFinite(nearest)?'Check placement on the board':
+    const reason=candidates.length ? '' : !Number.isFinite(nearest)?'Check placement on the board':
       !Number.isFinite(range)?'Unknown range':nearest>range+0.00001?'Out of range':layout.diagram?'Diagram only — confirm line of sight manually':'No clear line in range';
     return {areaCover,count:indirect?pool.filter(r=>r.distance<=range).length:candidates.length,indirect,reason,nearest,range};
   };

@@ -151,7 +151,7 @@ function renderLos(los) {
       if (blocked || line.distanceIn == null) return seg;
       const midX = toPx((line.from.x + line.to.x) / 2);
       const midY = toPx((line.from.y + line.to.y) / 2);
-      const text = formatInches(line.distanceIn);
+      const text = 'LoS '+formatInches(line.distanceIn);
       if (!text) return seg;
       return `${seg}<text x="${midX}" y="${midY}" text-anchor="middle" dominant-baseline="middle" fill="#ff1a1a" stroke="#fff" stroke-width="3.5" paint-order="stroke" font-size="12" font-weight="700">${esc(text)}</text>`;
     })

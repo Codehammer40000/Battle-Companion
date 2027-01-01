@@ -1,4 +1,4 @@
-# Battle Companion 2.3 • tabletop beta
+# Battle Companion 2.4.1 • tabletop beta
 
 A two-player tabletop companion for local and linked screens. Download **play.html** from the development branch and open it in a desktop browser. The file contains the board and scripts. Keep the same file location and browser for local saves.
 
@@ -67,7 +67,7 @@ Mission links both selections to the matching GDM layout page. Local matches inc
 
 The 12 archived diagram boards use the repository's high-resolution pages, cropped to a 44 × 60 inch portrait table. The deployment shading and walls are part of the image. Objective polygons are hand estimates. Check close calls on the diagram. The image requires the scripts/layout-previews directory alongside the hosted HTML. Edit board supports tracing terrain over the image. Remove diagram only after adding the areas and physical features needed for automated visibility. Keeping the diagram enables manual sight checks.
 
-On the seven Rapid Ingress boards, each feature's mean vertex position was checked against all footprints. Unique containment corrected 34 assignments. This checks linkage, not an exact survey of wall edges. Obscuring areas exclude the two models' occupied areas. Ground-level dense walls are tested independently via segment intersections. The preview still samples model perimeters and assumes light features are see-through. Players judge actual height, openings, partial cover, hidden status and special cases.
+On the seven Rapid Ingress boards, each feature's mean vertex position was checked against all footprints. Unique containment corrected 34 assignments. This checks linkage, not an exact survey of wall edges. Obscuring areas exclude the two models' occupied areas. Ground-level dense walls are tested independently via segment intersections. The preview and shooting roller search both model perimeters independently, including rotated hull corners. Blocked paths are refined down to 0.25 mm perimeter intervals with a 1 mm wide sight line. The LoS label measures the displayed ray. Weapon range uses the nearest base or hull gap. Light features are treated as see-through. Players judge actual height, openings, partial cover, hidden status and special cases.
 
 ## 2.2 playtest
 Drop a New Recruit JSON on each player slot or click to browse. Preview board leaves setup temporarily. Use Return to setup to continue. Search the army drawer by unit name or filter for deployment, remaining actions, board presence or casualties. The filter is local to that view.

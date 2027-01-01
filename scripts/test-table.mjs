@@ -216,3 +216,42 @@ probe.player1.army.units[0].keywords=['Vehicle'];
 barrier.color='yellow';
 assert.equal(moveWarning(probe,move(14)),'');
 console.log('15 matchup sets, objective footprints, editor transforms, movement and area cover passed');
+
+import {computeBattleLos} from '../app/js/battleSim/battleLos.js';
+const peek=structuredClone(board);
+const raider={...model,shape:'rect',widthIn:4.43,lengthIn:6.64,rotation:0,radiusIn:3.993};
+const defender={...other,x:20,y:10,radiusIn:.56};
+const shooterKey='player1:a',enemyKey='player2:b';
+peek.battleMap.unitsOnMap[shooterKey].models=[raider];
+peek.battleMap.unitsOnMap[enemyKey].models=[defender];
+peek.battleMap.layoutId='corner';
+const corner={id:'wall',color:'green',bounds:{x:13,y:7.45,w:.5,h:10}};
+const cornerMap={id:'corner',width:60,height:44,terrainAreas:[],terrainFeatures:[corner]};
+peek.battleMap.embedded=cornerMap;
+const sight=()=>computeBattleLos(peek,shooterKey,enemyKey);
+function expectSight(visible){
+  assert.equal(sight().anyClear,visible);
+  assert.equal(computeBattleLos(peek,enemyKey,shooterKey).anyClear,visible);
+  assert.equal(checkAttack(peek)('a',{range:'12"'}).count,Number(visible));
+}
+expectSight(true);
+assert.ok(sight().lines[0].from.y<7.45);
+assert.equal(checkAttack(peek)('a',{range:'7"'}).count,0);
+corner.bounds.y=6;
+expectSight(false);
+raider.rotation=90;
+corner.bounds.x=14;corner.bounds.y=7.99;
+expectSight(false);
+raider.rotation=35;
+expectSight(true);
+raider.rotation=0;
+Object.assign(defender,{shape:'oval',widthIn:1.4,lengthIn:2.2,rotation:40});
+// A long, offset slot requires points between the initial hull samples.
+cornerMap.terrainFeatures=[
+  {id:'north',solid:true,bounds:{x:13,y:1,w:5,h:9.35}},
+  {id:'south',solid:true,bounds:{x:13,y:10.43,w:5,h:9}},
+];
+expectSight(true);
+cornerMap.terrainFeatures[1].bounds.y=10.38;
+expectSight(false);
+console.log('Independent hull corners, reverse shots, rotated vehicles, oval bases and 1 mm clearance passed');
