@@ -238,7 +238,7 @@ export function openAttackDicePanel(context, { deferRoll = true } = {}) {
       pendingDamage: 0,
       allocationLog: [],
       log: [
-        `Choose which weapon profile is firing at ${context.targetName}. Counts are models equipped (e.g. Neo-volkite ×1, Heavy Bolt Pistol ×5).`,
+        `Select a weapon against ${context.targetName}. Counts are eligible weapon copies.`,
       ],
     });
   }
@@ -272,7 +272,7 @@ function applySituationalContext(context) {
   }
   return {
     ...context,
-    needHit: skillForWeapon(context.weapon,context.kind) + (context.coverBonus && context.kind==='ranged' && !abilities.ignoresCover ? 1 : 0),
+    needHit: skillForWeapon(context.weapon,context.kind) + ((context.indirect||context.coverBonus) && context.kind==='ranged' && !abilities.ignoresCover ? 1 : 0),
     modelCount: firers,
     weaponAbilities: abilities,
     damage,
@@ -523,6 +523,10 @@ function stageModifier(panel) {
   return Number(panel.modifier) || 0;
 }
 
+function indirectFloor(panel){
+  return panel.stage==='hit' && panel.context?.indirect ? (panel.context.spotted?4:6) : 0;
+}
+
 function withAnnotated(panel) {
   if (!panel) return null;
   if (panel.stage === 'weapon' || panel.stage === 'apply' || panel.stage === 'done') {
@@ -598,6 +602,7 @@ function withAnnotated(panel) {
     mod,
     mode,
     antiNeed,
+    indirectFloor(panel),
   );
   return {
     ...panel,
@@ -742,6 +747,7 @@ function orderedSaves(panel, previous) {
 }
 
 export function dicePanelReducer(panel, action) {
+  if(panel && indirectFloor(panel) && action.type.startsWith('DICE_REROLL'))return panel;
   if (
     !panel &&
     action.type !== 'DICE_OPEN_ATTACK' &&
@@ -774,7 +780,9 @@ export function dicePanelReducer(panel, action) {
       return withAnnotated({...panel,context:{...panel.context,need}});
     }
     case 'DICE_SELECT_GROUP': {
-      const pool=panel.pool.map(d=>({...d,selected:!d.removed && (action.group==='fails'?d.success===false:d.value===1)}));
+      const toggle=panel.pool.some(d=>!d.removed&&d.value===action.face&&!d.selected);
+      const pool=panel.pool.map(d=>({...d,selected:!d.removed && (action.group==='face'
+        ?(d.value===action.face?toggle:d.selected):action.group==='fails'?d.success===false:d.value===1)}));
       return {...panel,pool};
     }
     case 'DICE_SET_POS': {
@@ -857,7 +865,7 @@ export function dicePanelReducer(panel, action) {
     }
 
     case 'DICE_PICK_WEAPON': {
-      if (panel.mode !== 'attack') return panel;
+      if (panel.stage!=='weapon' || panel.mode !== 'attack') return panel;
       const weapons = panel.context.weapons || [];
       // Prefer group list index; also accept unitId+weaponIndex
       let weapon =
@@ -881,6 +889,7 @@ export function dicePanelReducer(panel, action) {
       const weaponAbilities = parseWeaponAbilities(weapon.keywords);
       const ctx = {
         ...panel.context,
+        indirect:!!weapon.indirect,spotted:false,halfRange:false,heavyBonus:false,lanceBonus:false,precisionTarget:false,coverBonus:false,
         attackerUnitId: weapon.unitId || panel.context.attackerUnitId,
         attackerName: weapon.unitName || panel.context.attackerName,
         weaponIndex: weapon.weaponIndex ?? Number(action.weaponIndex) ?? 0,
@@ -922,7 +931,7 @@ export function dicePanelReducer(panel, action) {
     case 'DICE_SET_ATTACK_OPTION': {
       if (panel.mode !== 'attack') return panel;
       const key = action.key;
-      const allowed = ['halfRange', 'heavyBonus', 'coverBonus', 'precisionTarget', 'lanceBonus'];
+      const allowed = ['spotted','halfRange', 'heavyBonus', 'coverBonus', 'precisionTarget', 'lanceBonus'];
       if (!allowed.includes(key)) return panel;
       const value = action.value != null ? !!action.value : !panel.context?.[key];
       let ctx = { ...panel.context, [key]: value };
@@ -990,7 +999,7 @@ export function dicePanelReducer(panel, action) {
       if (x <= 0) return panel;
       const need = panel.context.needHit;
       const mod = Number(panel.modifier) || 0;
-      const { critical } = countPoolResults(panel.pool, need, mod, 'test');
+      const { critical } = countPoolResults(panel.pool, need, mod, 'test',null,indirectFloor(panel));
       const extra = critical * x;
       if (!extra) {
         return withAnnotated({
@@ -1046,7 +1055,7 @@ export function dicePanelReducer(panel, action) {
         const need = panel.context.needHit;
         const mod = Number(panel.modifier) || 0;
         const abilities = panel.context.weaponAbilities || parseWeaponAbilities(panel.context.weapon?.keywords);
-        const { success, critical } = countPoolResults(panel.pool, need, mod, 'test');
+        const { success, critical } = countPoolResults(panel.pool, need, mod, 'test',null,indirectFloor(panel));
         const sustainedX = Number(abilities.sustainedHits) || 0;
         // If player already added sustained dice to tray, they're in `success` — don't double-count
         const sustainedExtra =

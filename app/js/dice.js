@@ -147,7 +147,7 @@ export function parseWeaponAbilities(keywords) {
 
 /**
  * Extra attack dice from Blast / Rapid Fire / Cleave once the base pool is known.
- * Blast/Cleave: +X per full 5 models in target (once for the gathered pool).
+ * Blast/Cleave: +X per full 5 models in target (per weapon).
  * Rapid Fire: +X per firer when halfRange.
  */
 export function extraAttacksFromAbilities(abilities, { firers = 1, targetModels = 0, halfRange = false, singleTarget = true } = {}) {
@@ -157,12 +157,12 @@ export function extraAttacksFromAbilities(abilities, { firers = 1, targetModels 
   let extra = 0;
   const notes = [];
   if (ab.blast > 0 && groupsOfFive > 0) {
-    const add = groupsOfFive * ab.blast;
+    const add = groupsOfFive * ab.blast * firers;
     extra += add;
     notes.push(`Blast ${ab.blast}: +${add} (${groupsOfFive}×5 models)`);
   }
   if (ab.cleave > 0 && singleTarget && groupsOfFive > 0) {
-    const add = groupsOfFive * ab.cleave;
+    const add = groupsOfFive * ab.cleave * firers;
     extra += add;
     notes.push(`Cleave ${ab.cleave}: +${add}`);
   }
@@ -422,8 +422,11 @@ export function keepFailedDice(dice, need, modifier = 0, mode = 'test') {
     .map((d) => createDie(d.value));
 }
 
-export function countPoolResults(dice, need, modifier = 0, mode = 'test', antiNeed = null) {
+export function countPoolResults(dice, need, modifier = 0, mode = 'test', antiNeed = null, floor=0) {
   const annotated = annotatePool(dice, need, modifier, mode, antiNeed);
+  for(const die of annotated)if(!die.removed && die.value<floor){
+    die.success=false;die.critical=false;die.reason='indirect';
+  }
   let success = 0;
   let critical = 0;
   let fail = 0;

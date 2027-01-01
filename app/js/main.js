@@ -39,7 +39,7 @@ try {
   state = guideReducer(state, { type: 'RESTORE' });
 
   const undo = [];
-  const tracked = /^(ADJUST_SCORE|FIGHT_CHOICE|TOGGLE_BATTLE_READY|ADJUST_UNIT_WOUNDS|TOGGLE_BATTLE_SHOCK|SET_MISSION|MAP_MOVE_MODELS|MAP_ROTATE_MODEL|MAP_DEPLOY_UNIT|MAP_WITHDRAW_UNIT|MAP_FLIP_HORIZONTAL|MAP_ROTATE_90|MAP_RESET_ORIENTATION|MAP_ADD_SPECIAL_MARKER|MAP_MOVE_SPECIAL|MAP_REMOVE_SPECIAL_MARKER|SPEND_STRATAGEM|UNSPEND_STRATAGEM|NEXT_STEP|PREV_STEP|GOTO_STEP|SET_MAP_LAYOUT|SET_LEADER_ATTACHMENT|TOGGLE_UNIT_DEAD|TOGGLE_UNIT_USED|SET_HULL|APPLY_CHARGE_ROLL)$/;
+  const tracked = /^(ADJUST_SCORE|FIGHT_CHOICE|TOGGLE_BATTLE_READY|ADJUST_UNIT_WOUNDS|TOGGLE_BATTLE_SHOCK|SET_MISSION|MAP_MOVE_MODELS|MAP_ROTATE_MODEL|MAP_DEPLOY_UNIT|MAP_WITHDRAW_UNIT|MAP_FLIP_HORIZONTAL|MAP_ROTATE_90|MAP_RESET_ORIENTATION|MAP_ADD_SPECIAL_MARKER|MAP_MOVE_SPECIAL|MAP_REMOVE_SPECIAL_MARKER|SPEND_STRATAGEM|UNSPEND_STRATAGEM|NEXT_STEP|PREV_STEP|GOTO_STEP|SET_MAP_LAYOUT|SET_LEADER_ATTACHMENT|TOGGLE_UNIT_DEAD|TOGGLE_UNIT_USED|SET_HULL|APPLY_ADVANCE|APPLY_CHARGE_ROLL|FINISH_CHARGE|CANCEL_CHARGE)$/;
   let saveTimer = null;
 
   function flushSave() {
@@ -105,6 +105,13 @@ try {
     }
     if(state.dicePanel?.open && /^DICE_OPEN_/.test(action.type) &&
       !confirm('Replace the open dice tray and its current results?'))return;
+    const pending=state.dicePanel;
+    const leaving=/^(NEXT_STEP|PREV_STEP|GOTO_STEP|FIGHT_CHOICE|DICE_CLOSE|SET_MAP_LAYOUT|MAP_WITHDRAW_UNIT|LOAD_ARMY|CLEAR_ARMY)$/.test(action.type);
+    if(leaving && !action.declined && pending?.open && (pending.mode==='charge' || (pending.mode==='attack' &&
+       pending.stage!=='weapon' && (pending.stage!=='done'||pending.applyResult?.woundsApplied)))){
+      if(!confirm(pending.mode==='charge'?'Abandon this charge? The declaration stays spent.':'Discard these dice and any unapplied damage? Cancel to resume.'))return;
+      if(!/^(NEXT_STEP|PREV_STEP|GOTO_STEP|FIGHT_CHOICE|DICE_CLOSE)$/.test(action.type))state={...state,dicePanel:null};
+    }
     const previous=state;
     let exception='';
     if (action.type==='NEXT_STEP') {
@@ -146,6 +153,8 @@ try {
       if (exception) changes.push(exception);
       if (action.type==='SET_MISSION') for (const a of action.awards||[]) changes.push(a.reason);
       if (action.type==='FIGHT_CHOICE') changes.push(action.stage+' • '+action.side);
+      if(action.type==='FINISH_CHARGE' && !state.battleMap.pendingCharge)changes.push('Charge completed');
+      if(action.type==='DICE_START_HITS' && previous.dicePanel?.context?.weapon?.shotKey)changes.push(previous.dicePanel.context.weapon.name+' spent');
       if (action.type==='APPLY_ALLOCATION') changes.push('Damage • '+previous.dicePanel?.applyResult?.woundsApplied+'W');
       for (const side of ['player1','player2']) {
         for (const k of ['cp','primary','secondary','ready']) {
@@ -175,13 +184,13 @@ try {
       return;
     }
 
-    if (PATCH_ACTIONS.has(action.type) && patchSimChrome(root, state, dispatch, action)) {
+    if (PATCH_ACTIONS.has(action.type) && !(action.type==='ADJUST_SCORE'&&state.stepIndex===state.flow.length-1) && patchSimChrome(root, state, dispatch, action)) {
       syncMapInteractionRuntime(state, dispatch);
       return;
     }
 
     const oldTray=root.querySelector('.dice-tray');
-    const oldPanel=root.querySelector('.dice-float');
+    const oldPanel=root.querySelector('.dice-panel-body');
     const panelScroll=oldPanel?.scrollTop, trayScroll=oldTray?.scrollTop;
     const draft=oldPanel?.querySelector('.pool-builder');
     const previousCount=previous.dicePanel?.live?.active;
@@ -190,7 +199,7 @@ try {
     const sameStage=state.dicePanel?.stage===previous.dicePanel?.stage && !/^DICE_OPEN_/.test(action.type);
     renderGuide(root, state, dispatch);
     if(oldPanel && sameStage){
-      const tray=root.querySelector('.dice-tray'), panel=root.querySelector('.dice-float');
+      const tray=root.querySelector('.dice-tray'), panel=root.querySelector('.dice-panel-body');
       const form=panel?.querySelector('.pool-builder');
       if(form && preserveDraft && action.type!=='DICE_FREE_ROLL'){
         form.elements.count.value=draft.elements.count.value;

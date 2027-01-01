@@ -170,3 +170,16 @@ const changed=dicePanelReducer({...ld,summary:{success:false,total:2},pool:ld.po
 assert.equal(changed.summary.total,10);
 assert.equal(changed.summary.success,true);
 console.log('Dice pools, selection, target changes and Battle-shock totals passed');
+
+import { extraAttacksFromAbilities, countPoolResults } from '../app/js/dice.js';
+import { backfillWeaponCounts } from '../app/js/guide/rosterParser.js';
+import { renderWeaponTable } from '../app/js/guide/weaponUi.js';
+const bearer={player:'player1',unitId:'captain'};
+const meleeRow=renderWeaponTable([{name:'Hammer',ws:'2+'}],'melee',{},bearer,{selectableRange:true});
+assert.match(meleeRow,/data-action="map-select-weapon" data-player="player1" data-unit-id="captain"/);
+const weapons=backfillWeaponCounts({modelComposition:[{name:'Marine',count:5}],
+  rangedWeapons:[{sourceModel:'Marine',count:1},{sourceModel:'Marine'}]});
+assert.deepEqual(weapons.rangedWeapons.map(w=>w.count),[1,5]);
+assert.equal(extraAttacksFromAbilities({blast:2},{firers:2,targetModels:11}).extra,8);
+assert.equal(countPoolResults([1,2,3,4,5,6].map(n=>createDie(n)),2,1,'test',null,6).success,1);
+console.log('Melee selection, equipment counts, Blast and indirect hit floor passed');

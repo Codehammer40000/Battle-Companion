@@ -3825,6 +3825,55 @@ button:disabled {opacity:.5;cursor:not-allowed}
   .mission-sheet {padding:12px}
 }
 
+/* Resolution tray. Header, progress and primary action remain on screen. */
+.pro-edition .roll-console {
+ display:flex;flex-direction:column;overflow:hidden;width:min(488px,calc(100vw - 16px));
+ max-height:min(86dvh,810px);border-radius:16px;background:#0d1a27;border-color:#49677e;
+ box-shadow:0 16px 56px #000b,0 0 0 4px #07111b66
+}
+.roll-console .dice-panel-header {align-items:center;flex:none;background:linear-gradient(120deg,#203a50,#132737);gap:10px}
+.roll-console .dice-panel-header>div {flex:1;min-width:0}
+.roll-owner {color:#83d4dc;font-size:10px;letter-spacing:.18em;font-weight:750}
+.roll-console h2 {font-size:20px;line-height:1.3;letter-spacing:0}
+.roll-console .dice-panel-meta {white-space:normal;overflow-wrap:anywhere;line-height:1.4}
+.roll-console .dice-panel-body {display:block;overflow:auto;overscroll-behavior:contain;min-height:0;padding:12px 14px}
+.roll-console .dice-panel-body>*+* {margin-top:10px}
+.roll-console.is-mini>:not(.dice-panel-header),.roll-console.is-mini .dice-panel-meta {display:none}
+.pro-edition .roll-console.is-mini {width:min(338px,94vw)}
+.roll-progress {display:flex;background:#101e2b;flex:none;gap:3px;padding:9px 12px 0}
+.roll-progress span {flex:1;border-top:3px solid #304252;text-align:center;padding-top:5px;color:#93abba;font-size:11px}
+.roll-progress .past {border-color:#3cba9f;color:#8cd9cc}
+.roll-progress .now {border-color:var(--gold);color:var(--gold);font-weight:800}
+.roll-console .dice-weapon-picker {display:grid;grid-template-columns:1fr;max-height:unset;gap:5px;overflow:visible}
+.roll-console .dice-weapon-btn {background:#162b3c;color:var(--text);padding:9px 12px;border:1px solid #314c60;white-space:normal;max-width:100%;text-align:left;border-radius:8px}
+.roll-console .dice-weapon-btn:hover,.roll-console .dice-weapon-btn.is-weapon-selected {background:#153d40;border-color:#64d6b2;color:#aef5db}
+.roll-console .dice-weapon-btn-name {font-size:13px;font-weight:700;white-space:normal;overflow-wrap:anywhere}
+.roll-console .dice-weapon-btn-name small {font-size:11px;font-weight:500;color:#bfd5e5;display:block;margin-top:3px}
+.roll-console .dice-weapon-selected {padding:9px 10px;border:1px solid #385368;border-radius:8px;line-height:1.5;background:#132737}
+.roll-console .dice-weapon-selected strong {font-size:13px;color:#ffda9d}
+.blocked-profile {padding:8px 11px;color:#ffca95;font-size:12px;background:#362a28;border-radius:7px}
+.roll-console .dice-tray {gap:7px;max-height:clamp(112px,22dvh,215px);min-height:0;padding:10px;justify-content:flex-start;background:#07121d}
+.roll-console .dice-face {width:40px;height:40px;box-shadow:inset 0 -3px 0 #0003;font-size:18px}
+.roll-console .dice-tag {font-size:7px}
+.roll-console .dice-live-stats {display:flex;flex-wrap:wrap;gap:6px 12px;justify-content:space-around;font-size:14px;color:#deecf8;background:#182d40}
+.roll-console .tone-good {color:#75e3b6}
+.roll-console .tone-bad {color:#ff9b95}
+.roll-bins {display:flex;gap:5px}
+.roll-bins button {display:flex;align-items:center;justify-content:center;gap:6px;flex:1;min-width:0;padding:6px 0;background:#162b3d;color:var(--text-dim);border:1px solid #304c60;border-radius:7px;cursor:pointer;font-size:12px}
+.roll-bins b {font-size:14px;color:white}
+.roll-bins button[aria-pressed=true] {background:#19574d;border-color:#7fe5bb}
+.roll-footer {display:flex;gap:7px;flex:none;border-top:1px solid #36526a;padding:12px 14px;background:#142737}
+.roll-footer .ui-btn {flex:auto;min-height:38px;font-size:14px}
+.roll-footer .ui-btn-primary {flex-grow:3}
+.roll-result {background:#153b37;color:#8fe9c7;padding:14px;border-radius:8px;font-size:14px}
+.roll-result b {font-size:24px}
+.roll-edit:empty {display:none}
+.charge-targets {display:grid;border:1px solid var(--border-strong);padding:10px;border-radius:8px;font-size:13px}
+.charge-targets label {display:flex;gap:10px;align-items:center;padding:8px}
+.charge-targets label:has(:disabled) {opacity:.6}
+.charge-targets span {margin-left:auto}
+@media(max-width:720px){.pro-edition .roll-console{max-height:calc(100dvh - 16px)}.roll-progress span{font-size:10px}.roll-console .dice-panel-body{padding:9px}}
+
     </style>
   </head>
   <body>
@@ -4235,7 +4284,7 @@ function parseWeaponAbilities(keywords) {
 
 /**
  * Extra attack dice from Blast / Rapid Fire / Cleave once the base pool is known.
- * Blast/Cleave: +X per full 5 models in target (once for the gathered pool).
+ * Blast/Cleave: +X per full 5 models in target (per weapon).
  * Rapid Fire: +X per firer when halfRange.
  */
 function extraAttacksFromAbilities(abilities, { firers = 1, targetModels = 0, halfRange = false, singleTarget = true } = {}) {
@@ -4245,12 +4294,12 @@ function extraAttacksFromAbilities(abilities, { firers = 1, targetModels = 0, ha
   let extra = 0;
   const notes = [];
   if (ab.blast > 0 && groupsOfFive > 0) {
-    const add = groupsOfFive * ab.blast;
+    const add = groupsOfFive * ab.blast * firers;
     extra += add;
     notes.push(`Blast ${ab.blast}: +${add} (${groupsOfFive}×5 models)`);
   }
   if (ab.cleave > 0 && singleTarget && groupsOfFive > 0) {
-    const add = groupsOfFive * ab.cleave;
+    const add = groupsOfFive * ab.cleave * firers;
     extra += add;
     notes.push(`Cleave ${ab.cleave}: +${add}`);
   }
@@ -4510,8 +4559,11 @@ function keepFailedDice(dice, need, modifier = 0, mode = 'test') {
     .map((d) => createDie(d.value));
 }
 
-function countPoolResults(dice, need, modifier = 0, mode = 'test', antiNeed = null) {
+function countPoolResults(dice, need, modifier = 0, mode = 'test', antiNeed = null, floor=0) {
   const annotated = annotatePool(dice, need, modifier, mode, antiNeed);
+  for(const die of annotated)if(!die.removed && die.value<floor){
+    die.success=false;die.critical=false;die.reason='indirect';
+  }
   let success = 0;
   let critical = 0;
   let fail = 0;
@@ -5026,7 +5078,7 @@ function openAttackDicePanel(context, { deferRoll = true } = {}) {
       pendingDamage: 0,
       allocationLog: [],
       log: [
-        `Choose which weapon profile is firing at ${context.targetName}. Counts are models equipped (e.g. Neo-volkite ×1, Heavy Bolt Pistol ×5).`,
+        `Select a weapon against ${context.targetName}. Counts are eligible weapon copies.`,
       ],
     });
   }
@@ -5060,7 +5112,7 @@ function applySituationalContext(context) {
   }
   return {
     ...context,
-    needHit: skillForWeapon(context.weapon,context.kind) + (context.coverBonus && context.kind==='ranged' && !abilities.ignoresCover ? 1 : 0),
+    needHit: skillForWeapon(context.weapon,context.kind) + ((context.indirect||context.coverBonus) && context.kind==='ranged' && !abilities.ignoresCover ? 1 : 0),
     modelCount: firers,
     weaponAbilities: abilities,
     damage,
@@ -5311,6 +5363,10 @@ function stageModifier(panel) {
   return Number(panel.modifier) || 0;
 }
 
+function indirectFloor(panel){
+  return panel.stage==='hit' && panel.context?.indirect ? (panel.context.spotted?4:6) : 0;
+}
+
 function withAnnotated(panel) {
   if (!panel) return null;
   if (panel.stage === 'weapon' || panel.stage === 'apply' || panel.stage === 'done') {
@@ -5386,6 +5442,7 @@ function withAnnotated(panel) {
     mod,
     mode,
     antiNeed,
+    indirectFloor(panel),
   );
   return {
     ...panel,
@@ -5530,6 +5587,7 @@ function orderedSaves(panel, previous) {
 }
 
 function dicePanelReducer(panel, action) {
+  if(panel && indirectFloor(panel) && action.type.startsWith('DICE_REROLL'))return panel;
   if (
     !panel &&
     action.type !== 'DICE_OPEN_ATTACK' &&
@@ -5562,7 +5620,9 @@ function dicePanelReducer(panel, action) {
       return withAnnotated({...panel,context:{...panel.context,need}});
     }
     case 'DICE_SELECT_GROUP': {
-      const pool=panel.pool.map(d=>({...d,selected:!d.removed && (action.group==='fails'?d.success===false:d.value===1)}));
+      const toggle=panel.pool.some(d=>!d.removed&&d.value===action.face&&!d.selected);
+      const pool=panel.pool.map(d=>({...d,selected:!d.removed && (action.group==='face'
+        ?(d.value===action.face?toggle:d.selected):action.group==='fails'?d.success===false:d.value===1)}));
       return {...panel,pool};
     }
     case 'DICE_SET_POS': {
@@ -5645,7 +5705,7 @@ function dicePanelReducer(panel, action) {
     }
 
     case 'DICE_PICK_WEAPON': {
-      if (panel.mode !== 'attack') return panel;
+      if (panel.stage!=='weapon' || panel.mode !== 'attack') return panel;
       const weapons = panel.context.weapons || [];
       // Prefer group list index; also accept unitId+weaponIndex
       let weapon =
@@ -5669,6 +5729,7 @@ function dicePanelReducer(panel, action) {
       const weaponAbilities = parseWeaponAbilities(weapon.keywords);
       const ctx = {
         ...panel.context,
+        indirect:!!weapon.indirect,spotted:false,halfRange:false,heavyBonus:false,lanceBonus:false,precisionTarget:false,coverBonus:false,
         attackerUnitId: weapon.unitId || panel.context.attackerUnitId,
         attackerName: weapon.unitName || panel.context.attackerName,
         weaponIndex: weapon.weaponIndex ?? Number(action.weaponIndex) ?? 0,
@@ -5710,7 +5771,7 @@ function dicePanelReducer(panel, action) {
     case 'DICE_SET_ATTACK_OPTION': {
       if (panel.mode !== 'attack') return panel;
       const key = action.key;
-      const allowed = ['halfRange', 'heavyBonus', 'coverBonus', 'precisionTarget', 'lanceBonus'];
+      const allowed = ['spotted','halfRange', 'heavyBonus', 'coverBonus', 'precisionTarget', 'lanceBonus'];
       if (!allowed.includes(key)) return panel;
       const value = action.value != null ? !!action.value : !panel.context?.[key];
       let ctx = { ...panel.context, [key]: value };
@@ -5778,7 +5839,7 @@ function dicePanelReducer(panel, action) {
       if (x <= 0) return panel;
       const need = panel.context.needHit;
       const mod = Number(panel.modifier) || 0;
-      const { critical } = countPoolResults(panel.pool, need, mod, 'test');
+      const { critical } = countPoolResults(panel.pool, need, mod, 'test',null,indirectFloor(panel));
       const extra = critical * x;
       if (!extra) {
         return withAnnotated({
@@ -5834,7 +5895,7 @@ function dicePanelReducer(panel, action) {
         const need = panel.context.needHit;
         const mod = Number(panel.modifier) || 0;
         const abilities = panel.context.weaponAbilities || parseWeaponAbilities(panel.context.weapon?.keywords);
-        const { success, critical } = countPoolResults(panel.pool, need, mod, 'test');
+        const { success, critical } = countPoolResults(panel.pool, need, mod, 'test',null,indirectFloor(panel));
         const sustainedX = Number(abilities.sustainedHits) || 0;
         // If player already added sustained dice to tray, they're in `success` — don't double-count
         const sustainedExtra =
@@ -7315,9 +7376,10 @@ function checkAttack(state) {
     const pool=rows.filter(r=>r.id===id);
     const nearest=Math.min(...pool.map(r=>r.distance));
     const candidates=pool.filter(r=>r.distance<=range+0.00001 && r.visible);
+    const indirect=!melee && !candidates.length && /indirect fire/i.test(weapon.keywords||'') && nearest<=range;
     const reason=!Number.isFinite(nearest)?'Check placement on the board':
       !Number.isFinite(range)?'Unknown range':nearest>range+0.00001?'Out of range':layout.diagram?'Diagram only — confirm line of sight manually':'No clear line in range';
-    return {count:candidates.length,reason,nearest,range};
+    return {count:indirect?pool.filter(r=>r.distance<=range).length:candidates.length,indirect,reason,nearest,range};
   };
 }
 
@@ -7330,7 +7392,7 @@ function moveWarning(state,action) {
     const m=e.models.find(x=>x.id===to.id);
     if (!m) continue;
     const u=state[e.player].army.units.find(x=>x.id===m.unitId);
-    const limit=parseFloat(u?.stats.M);
+    const limit=parseFloat(u?.stats.M)+(e.advanceRound===state.flow[state.stepIndex].round?e.advanceInches||0:0);
     const used=m.moveKey===state.flow[state.stepIndex].instance ? m.moved : 0;
     if (Number.isFinite(limit)) excess=Math.max(excess, used+Math.hypot(to.x-m.x,to.y-m.y)-limit);
   }
@@ -7350,6 +7412,39 @@ function incoherentUnits(state) {
     })) problems.push(state[e.player].army?.units.find(u=>u.id===e.unitId)?.name || e.unitId);
   }
   return problems;
+}
+
+// The roll is a budget. A charge only takes effect after the player finishes moving.
+function chargeDistances(state,entry) {
+  if(!entry)return [];
+  const l=getActiveBattleLayout(state.battleMap);
+  const on=m=>m.x>=0&&m.x<=l.width&&m.y>=0&&m.y<=l.height;
+  const friendly=entry.models.filter(on);
+  return Object.entries(state.battleMap.unitsOnMap).filter(([,e])=>e.player!==entry.player)
+    .map(([key,e])=>{
+      const models=e.models.filter(on);
+      const distance=Math.min(...friendly.flatMap(m=>models.map(n=>gapInches(m,n))));
+      const name=state[e.player].army.units.find(u=>u.id===e.unitId)?.name||e.unitId;
+      return {key,name,distance,models};
+    }).filter(t=>Number.isFinite(t.distance)).sort((a,b)=>a.distance-b.distance);
+}
+
+function chargeFinishProblem(state) {
+  const map=state.battleMap,c=map.pendingCharge;
+  if(!c)return 'No charge in progress.';
+  const e=map.unitsOnMap[c.key];
+  if(!e)return 'The charging unit is missing.';
+  const enemies=chargeDistances(state,e);
+  const targets=enemies.filter(t=>c.targets.includes(t.key));
+  if(targets.length!==c.targets.length || targets.some(t=>t.distance>2.00001))return 'End within 2″ of every chosen target.';
+  if(enemies.some(t=>t.distance<=2.00001&&!c.targets.includes(t.key)))return 'An unselected enemy is engaged.';
+  const models=targets.flatMap(t=>t.models);
+  for(const m of e.models){
+    const before=c.origin.find(o=>o.id===m.id);
+    if(!before || !models.some(n=>gapInches(m,n)<gapInches(before,n)-.00001))
+      return 'Each model must finish closer to a chosen enemy.';
+  }
+  return '';
 }
 
 /* --- battleSim\mission.js --- */
@@ -9258,19 +9353,12 @@ function pickPrimaryStats(profiles, unitName) {
 
 /**
  * Collect weapon profiles with equipped model counts from New Recruit / BSData.
- * Prefer selection.number; for upgrades under a multi-model entry, never under-count
- * below the parent model.number (some exports leave upgrade.number at 1).
+ * New Recruit gives absolute equipment quantities, including single upgrades.
  */
 function collectWeapons(sel, typeName, out = [], sourceModel = '', parentModelCount = null) {
-  const modelName =
-    sel.type === 'model' ? sel.name || sourceModel : sourceModel;
-  const modelCountForChildren =
-    sel.type === 'model' ? Math.max(1, Number(sel.number) || 1) : parentModelCount;
-  const ownCount = Math.max(1, Number(sel.number) || 1);
-  const equippedCount =
-    sel.type === 'upgrade' && parentModelCount && parentModelCount > ownCount
-      ? parentModelCount
-      : ownCount;
+  const modelName = sel.type === 'model' ? sel.name || sourceModel : sourceModel;
+  const modelCountForChildren=sel.type==='model'?Number(sel.number)||1:parentModelCount;
+  const equippedCount=Math.max(1,Number(sel.number)||modelCountForChildren||1);
 
   for (const profile of sel.profiles || []) {
     if (profile.typeName !== typeName) continue;
@@ -9302,14 +9390,12 @@ function backfillWeaponCounts(unit) {
   const fixList = (weapons) =>
     (weapons || []).map((w) => {
       const current = Math.max(0, Number(w.count) || 0);
-      if (current > 1) return { ...w, count: current };
+      if (current > 0) return { ...w, count: current };
       let next = current > 0 ? current : 1;
       if (w.sourceModel && comp.length) {
         const row = comp.find(
           (c) =>
-            c.name === w.sourceModel ||
-            c.name?.includes(w.sourceModel) ||
-            w.sourceModel.includes(c.name),
+            c.name === w.sourceModel,
         );
         if (row && Number(row.count) > next) next = Number(row.count);
       }
@@ -10810,7 +10896,7 @@ function renderWeaponTable(weapons, type, keywordRuleIndex = {}, context = null,
   if (!weapons?.length) return '';
   const isRanged = type === 'ranged';
   const skillCol = isRanged ? 'BS' : 'WS';
-  const selectable = !!options.selectableRange && isRanged && context;
+  const selectable = !!options.selectableRange && context;
   const selectedIndex = options.selectedWeaponIndex;
   // Datasheet side panels: put keywords on a full-width row so Blast / [CLOSE-QUARTERS] etc. stay readable
   const keywordsBelow = !!options.keywordsBelow;
@@ -10829,7 +10915,7 @@ function renderWeaponTable(weapons, type, keywordRuleIndex = {}, context = null,
       const countBadge = ` <span class="weapon-count">×${count}</span>`;
       const displayName = `${w.name}`;
       const titleBits = [
-        `${count} model${count === 1 ? '' : 's'} equipped`,
+        `${count} weapon${count === 1 ? '' : 's'} equipped`,
         w.sourceModel ? `on ${w.sourceModel}` : '',
         selectable ? 'Click to select for range / attacks' : '',
       ]
@@ -10892,6 +10978,23 @@ function renderKeywordRulePopover(state) {
 }
 
 /* --- guide\diceRollerUi.js --- */
+let rollerMinimized=false;
+
+function rollProgress(panel){
+  if(panel.mode!=='attack')return '';
+  const stages=[['weapon','Profile'],['gather','Attacks'],['hit','Hit'],['wound','Wound'],['save','Save'],['fnp','FNP'],['done','Result']];
+  const current=stages.findIndex(([key])=>key===panel.stage);
+  return '<div class="roll-progress">'+stages.map(([key,name],i)=>
+    `<span class="${i<current?'past':i===current?'now':''}" ${i===current?'aria-current="step"':''}>${name}</span>`).join('')+'</div>';
+}
+
+function faceTotals(active,faces){
+  if(!active.length || faces>12)return '';
+  const bins=Array.from({length:faces},(_,i)=>active.filter(d=>d.value===i+1));
+  return '<div class="roll-bins" aria-label="Select dice by value">'+bins.map((dice,i)=>
+    `<button type="button" data-face="${i+1}" aria-label="Select ${dice.length} dice showing ${i+1}" aria-pressed="${!!dice.length&&dice.every(d=>d.selected)}" ${dice.length?'':'disabled'}><b>${i+1}</b><span>×${dice.length}</span></button>`).join('')+'</div>';
+}
+
 /**
  * Floating 40k dice tray — tap to select, add dice, drag to move.
  */
@@ -10996,7 +11099,7 @@ function failLabel(panel) {
 
 function renderDiceRollerPanel(state) {
   const panel = state.dicePanel;
-  if (!panel?.open) return '';
+  if (!panel?.open){rollerMinimized=false;return '';}
   const live = panel.live || {};
   const need = trayStageNeed(panel);
   const mod = Number(panel.modifier) || 0;
@@ -11005,17 +11108,24 @@ function renderDiceRollerPanel(state) {
   const pos = panel.pos || { x: 24, y: 120 };
 
   const free=panel.mode==='generic';
+  const charge=panel.mode==='charge';
+  const targets=charge?chargeDistances(state,state.battleMap.unitsOnMap[ctx.unitKey]).filter(t=>t.distance<=12.00001):[];
+  const reachable=targets.filter(t=>t.distance<=live.chargeInches+.00001);
+  const chargeList=charge?`<fieldset class="charge-targets"><legend>Choose charge targets · ${live.chargeInches}″ maximum</legend>
+    ${targets.map(t=>`<label><input type="checkbox" data-charge-to value="${esc(t.key)}" ${reachable.includes(t)?(t===reachable[0]?'checked':''):'disabled'}>
+      ${esc(t.name)} <span>${t.distance.toFixed(1)}″</span></label>`).join('')}
+    ${!reachable.length?'<p>No reachable enemy. Reroll if allowed or end the attempt.</p>':''}</fieldset>`:'';
   const fixed=['charge','advance','battleshock'].includes(panel.mode);
   const editable=!['weapon','done','apply'].includes(panel.stage);
   const active=(panel.pool||[]).filter(d=>!d.removed);
   const selected=active.filter(d=>d.selected).length;
   const faces=active[0]?.faces||ctx.faces||6;
   const sum=active.reduce((n,d)=>n+d.value,0);
-  const targets=n=>Array.from({length:n-1},(_,i)=>'<option value="'+(i+2)+'" '+(need===i+2?'selected':'')+'>'+(i+2)+'+</option>').join('');
+  const targetOptions=n=>Array.from({length:n-1},(_,i)=>'<option value="'+(i+2)+'" '+(need===i+2?'selected':'')+'>'+(i+2)+'+</option>').join('');
   const builder=free?`<form class="pool-builder">
     <label>Dice<input type="number" min="1" max="200" value="${Math.min(200,active.length||1)}" required name="count"></label>
     <label>Type<select name="faces"><option value="6">D6</option><option value="3" ${faces===3?'selected':''}>D3</option></select></label>
-    <label>Target<select name="need">${targets(faces)}</select></label>
+    <label>Target<select name="need">${targetOptions(faces)}</select></label>
     <button type="submit" class="ui-btn ui-btn-primary">Roll pool</button>
     <div>${[1,2,5,10,20,40].map(n=>`<button class="ui-btn" type="submit" value="${n}" formnovalidate>${n}×</button>`).join('')}</div>
     </form>`:'';
@@ -11047,7 +11157,7 @@ function renderDiceRollerPanel(state) {
           .map((s) => s.trim())
           .filter((s) => /sustained|lethal|devastating/i.test(s))
       : []);
-  const canPickWeapon = panel.mode === 'attack' && (panel.stage === 'weapon' || panel.stage === 'hit');
+  const canPickWeapon = panel.mode === 'attack' && panel.stage === 'weapon';
   const weaponPicker = canPickWeapon
     ? `<div class="dice-weapon-block">
         ${
@@ -11065,7 +11175,7 @@ function renderDiceRollerPanel(state) {
             : `<div class="dice-weapon-selected is-empty">Select a weapon profile below</div>`
         }
         <div class="dice-weapon-picker" role="listbox" aria-label="Weapon profiles">
-          <span class="dice-mod-label">Profiles</span>
+          <span class="dice-mod-label">Choose profile · ${weapons.length} available</span>
           ${weapons
             .map((w, i) => {
               const key = `${w.unitId || ''}::${w.weaponIndex ?? i}`;
@@ -11078,10 +11188,11 @@ function renderDiceRollerPanel(state) {
                     w.unitId === selectedWeapon.unitId &&
                     Number(w.count) === Number(selectedWeapon.count)));
               const label = w.displayName || `${w.name}${w.count > 1 ? ` ×${w.count}` : ''}`;
-              return `<button type="button" class="dice-weapon-btn ${active ? 'is-weapon-selected' : ''}" data-action="dice-pick-weapon" data-list-index="${i}" data-unit-id="${esc(w.unitId || '')}" data-weapon-index="${w.weaponIndex ?? i}" role="option" aria-selected="${active ? 'true' : 'false'}" title="A ${esc(w.a)} · S ${esc(w.s)} · AP ${esc(w.ap)} · D ${esc(w.d)} · ${w.firers || w.count || 1} firer(s)">${active ? '<span class="dice-weapon-check" aria-hidden="true">✓</span> ' : ''}<span class="dice-weapon-btn-name">${esc(label)}</span></button>`;
+              return `<button type="button" class="dice-weapon-btn ${active ? 'is-weapon-selected' : ''}" data-action="dice-pick-weapon" data-list-index="${i}" data-unit-id="${esc(w.unitId || '')}" data-weapon-index="${w.weaponIndex ?? i}" role="option" aria-selected="${active ? 'true' : 'false'}" title="A ${esc(w.a)} · S ${esc(w.s)} · AP ${esc(w.ap)} · D ${esc(w.d)} · ${w.firers || w.count || 1} firer(s)">${active ? '<span class="dice-weapon-check" aria-hidden="true">✓</span> ' : ''}<span class="dice-weapon-btn-name">${esc(w.name)} ×${esc(w.firers||1)}<small>${esc(w.unitName)} · A ${esc(w.a)} · S ${esc(w.s)} · AP ${esc(w.ap)} · D ${esc(w.d)}</small></span></button>`;
             })
             .join('') || '<span class="dice-empty">No weapons</span>'}
         </div>
+        ${(ctx.unavailable||[]).map(w=>`<div class="blocked-profile"><b>${esc(w.name)}</b> · ${esc(w.unit)}<br>${esc(w.reason)}</div>`).join('')}
       </div>`
     : panel.mode === 'attack' && selectedWeapon
       ? `<div class="dice-weapon-selected dice-weapon-selected-sticky" aria-live="polite">
@@ -11128,10 +11239,10 @@ function renderDiceRollerPanel(state) {
 
   let advanceLabel = '';
   if (panel.mode === 'attack') {
-    if (panel.stage === 'weapon') advanceLabel = 'Roll attacks';
+    if (panel.stage === 'weapon') advanceLabel = ctx.weapon?.shotKey?'Fire One Shot':ctx.weaponAbilities?.torrent?'Resolve automatic hits':'Roll attacks';
     else if (panel.stage === 'gather') {
       const n = live.gatherAttacks ?? panel.summary?.gathered ?? 0;
-      advanceLabel = `Confirm ${n} attack${n === 1 ? '' : 's'} → Hit`;
+      advanceLabel = `Confirm ${n} base attacks → ${ctx.weaponAbilities?.torrent?'Wound':'Hit'}`;
     } else if (panel.stage === 'hit') advanceLabel = 'Keep hits → Wound';
     else if (panel.stage === 'wound') advanceLabel = 'Keep wounds → Save';
     else if (panel.stage === 'save' && ctx.damageTargets?.length>1) advanceLabel='Resolve saves in order';
@@ -11139,7 +11250,7 @@ function renderDiceRollerPanel(state) {
     else if (panel.stage === 'fnp') advanceLabel = 'Apply damage';
   }
 
-  const showMods =
+  const showMods = editable &&
     panel.stage !== 'weapon' &&
     panel.stage !== 'gather' &&
     panel.mode !== 'battleshock' &&
@@ -11148,7 +11259,8 @@ function renderDiceRollerPanel(state) {
 
   const ab = ctx.weaponAbilities || {};
   const optionBtns = [];
-  if (panel.mode === 'attack' && (ab.rapidFire > 0 || ab.melta > 0)) {
+  if(ctx.indirect && panel.stage==='weapon')optionBtns.push({key:'spotted',label:'Stationary + spotted',active:ctx.spotted,title:'Remained stationary and target visible to a friendly unit'});
+  if (panel.stage==='weapon' && panel.mode === 'attack' && (ab.rapidFire > 0 || ab.melta > 0)) {
     optionBtns.push({
       key: 'halfRange',
       label: ctx.halfRange ? 'Half range ON' : 'Half range',
@@ -11166,7 +11278,7 @@ function renderDiceRollerPanel(state) {
       title: 'Heavy: +1 to hit if eligible (unengaged, not set up this turn and moved at most 3 inches)',
     });
   }
-  if (panel.mode === 'attack' && ctx.kind==='ranged' && !ab.ignoresCover && ['hit','gather','weapon'].includes(panel.stage)) {
+  if (panel.mode === 'attack' && ctx.kind==='ranged' && !ctx.indirect && !ab.ignoresCover && ['hit','gather','weapon'].includes(panel.stage)) {
     optionBtns.push({
       key: 'coverBonus',
       label: ctx.coverBonus ? 'Cover ON' : 'Cover',
@@ -11216,9 +11328,10 @@ function renderDiceRollerPanel(state) {
       : '';
 
   return `
-    <div class="dice-float" data-dice-float="1" style="left:${Number(pos.x) || 0}px;top:${Number(pos.y) || 0}px" role="dialog" aria-labelledby="dice-panel-title">
+    <div class="dice-float roll-console ${rollerMinimized?'is-mini':''}" data-dice-float="1" style="left:${Number(pos.x) || 0}px;top:${Number(pos.y) || 0}px" role="dialog" aria-labelledby="dice-panel-title">
       <div class="dice-panel-header" data-dice-drag="1">
         <div>
+          <small class="roll-owner">${panel.mode==='attack'?(ctx.kind==='melee'?'FIGHT':'SHOOTING')+' / '+(['save','fnp'].includes(panel.stage)?'DEFENDER':'ATTACKER'):'DICE TRAY'}</small>
           <h2 id="dice-panel-title">${esc(stageTitle(panel))}</h2>
           <p class="dice-panel-meta">
             ${
@@ -11232,14 +11345,17 @@ function renderDiceRollerPanel(state) {
             ${panel.stage === 'save' && ctx.saveProfile ? ` · ${esc(ctx.saveProfile.label)}` : ''}
           </p>
         </div>
+        <button type="button" class="ui-btn" data-fold>${rollerMinimized?'Resume':'Minimize'}</button>
         <button type="button" class="unit-modal-close" data-action="dice-close" aria-label="Close">×</button>
       </div>
+      ${rollProgress(panel)}
       <div class="dice-panel-body">
         ${builder}
         ${editable?'<div class="dice-rules-strip">'+rulesStrip(panel)+'</div>':''}
         ${panel.stage==='save' && ctx.damageTargets?.length>1 ? '<p>Rolls resolve lowest first. Preview uses the first group. Remaining saves follow the current model.</p>' : ''}
         ${weaponPicker}
         ${optionsHtml}
+        ${ctx.indirect?`<p class="blocked-profile">Indirect fire · Cover applies · No hit rerolls · Unmodified ${ctx.spotted?'1–3':'1–5'} fail</p>`:''}
         ${
           showMods
             ? `<div class="dice-mod-row" role="group" aria-label="Modifier">
@@ -11254,12 +11370,12 @@ function renderDiceRollerPanel(state) {
             : ''
         }
         ${
-          panel.stage !== 'weapon'
+          editable
             ? `<div class="dice-tray" data-dice-tray="1">${diceHtml || '<p class="dice-empty">No dice — add some.</p>'}</div>`
             : ''
         }
         ${
-          panel.stage !== 'weapon'
+          editable
             ? `<div class="dice-live-stats" aria-live="polite">
             ${free?'<span>Total '+sum+'</span>':''}
             ${
@@ -11270,7 +11386,7 @@ function renderDiceRollerPanel(state) {
                   : panel.mode === 'charge'
                     ? `<span>Dice ${live.active ?? 0}</span>
                        <span class="tone-good">Charge move ${live.chargeInches ?? 0}"</span>
-                       <span class="tone-crit">= M this phase</span>`
+                       <span>Choose targets below</span>`
                   : panel.stage === 'gather'
                     ? `<span>Dice ${live.active ?? 0}</span>
                        <span class="tone-crit">A ${esc(live.gatherLabel || ctx.attackExpr?.label || '')}</span>
@@ -11284,8 +11400,11 @@ function renderDiceRollerPanel(state) {
           </div>`
             : ''
         }
+        ${editable&&!fixed?faceTotals(active,faces):''}
+        ${chargeList}
+        ${panel.stage==='done'?`<div class="roll-result"><b>${panel.applyResult?.woundsApplied||0}</b> wounds to apply · ${esc(ctx.targetName)}</div>`:''}
         ${summaryBits.length ? `<div class="dice-summary">${summaryBits.map((b) => `<span>${esc(b)}</span>`).join('')}</div>` : ''}
-        <div class="dice-actions">
+        <div class="dice-actions roll-edit">
           ${editable?`
             <button type="button" class="ui-btn" data-action="dice-reroll-selected" ${selected?'':'disabled'}>Reroll selected (${selected})</button>
             <button type="button" class="ui-btn" data-action="dice-select-all">Select all</button>
@@ -11297,17 +11416,6 @@ function renderDiceRollerPanel(state) {
               <button type="button" class="ui-btn" data-action="dice-add-die" data-count="5">+5</button>
               <button type="button" class="ui-btn ui-btn-danger" data-action="dice-remove-selected" ${selected?'':'disabled'}>Remove selected</button>`:''}
           `:''}
-          ${
-            panel.mode === 'battleshock'
-              ? `<button type="button" class="ui-btn ui-btn-primary" data-action="dice-reroll-ld">Reroll ${panel.context.count || 2}D6</button>
-                 <button type="button" class="ui-btn ${panel.summary?.success ? 'ui-btn-ghost' : 'ui-btn-danger'}" data-action="dice-apply-ld">${panel.summary?.success ? 'Clear shock' : 'Mark shocked'}</button>`
-              : ''
-          }
-          ${
-            panel.mode === 'charge'
-              ? `<button type="button" class="ui-btn ui-btn-primary" data-action="dice-apply-charge">Set charge move ${esc(live.chargeInches ?? panel.summary?.chargeInches ?? 0)}"</button>`
-              : ''
-          }
           ${
             panel.mode === 'attack' &&
             panel.stage === 'hit' &&
@@ -11328,6 +11436,25 @@ function renderDiceRollerPanel(state) {
               ? `<button type="button" class="ui-btn ui-btn-ghost" data-action="dice-hazard-roll" title="Hazardous: roll after resolving attacks">Hazard roll</button>`
               : ''
           }
+        </div>
+        ${
+          panel.log?.length
+            ? `<details class="dice-log"><summary>Roll log</summary><ul>${panel.log.map((l) => `<li>${esc(l)}</li>`).join('')}</ul></details>`
+            : ''
+        }
+      </div>
+      <div class="roll-footer">
+          ${
+            panel.mode === 'battleshock'
+              ? `<button type="button" class="ui-btn ui-btn-primary" data-action="dice-reroll-ld">Reroll ${panel.context.count || 2}D6</button>
+                 <button type="button" class="ui-btn ${panel.summary?.success ? 'ui-btn-ghost' : 'ui-btn-danger'}" data-action="dice-apply-ld">${panel.summary?.success ? 'Clear shock' : 'Mark shocked'}</button>`
+              : ''
+          }
+          ${
+            panel.mode === 'charge'
+              ? `<button type="button" class="ui-btn ui-btn-primary" data-action="dice-apply-charge">${reachable.length?'Move up to '+live.chargeInches+'″':'End attempt'}</button>`
+              : ''
+          }
           ${
             panel.stage === 'weapon'
               ? `<button type="button" class="ui-btn ui-btn-primary" data-action="dice-start-hits" ${ctx.weapon ? '' : 'disabled'}>${esc(advanceLabel)}</button>`
@@ -11339,13 +11466,9 @@ function renderDiceRollerPanel(state) {
               ? `<button type="button" class="ui-btn ui-btn-primary" data-action="dice-apply-wounds">Apply ${panel.applyResult.woundsApplied}W to target</button>`
               : ''
           }
-          ${panel.stage === 'done' ? `<button type="button" class="ui-btn ui-btn-ghost" data-action="dice-close">Close</button>` : ''}
-        </div>
-        ${
-          panel.log?.length
-            ? `<details class="dice-log"><summary>Roll log</summary><ul>${panel.log.map((l) => `<li>${esc(l)}</li>`).join('')}</ul></details>`
-            : ''
-        }
+          ${panel.stage === 'done' ? `<button type="button" class="ui-btn ui-btn-ghost" data-action="dice-close">${panel.applyResult?.woundsApplied?'Discard':'Done'}</button>` : ''}
+        ${panel.mode==='advance'&&ctx.unitKey?'<button class="ui-btn ui-btn-primary" data-advance-unit>Use +'+live.advanceInches+'″ move</button>':''}
+        ${free||panel.mode==='advance'?'<button class="ui-btn ui-btn-primary" data-action="dice-close">Done</button>':''}
       </div>
     </div>`;
 }
@@ -11358,6 +11481,13 @@ function bindDiceRollerEvents(root, state, dispatch) {
     panelEl.style.left=Math.max(0,Math.min(x,innerWidth-panelEl.offsetWidth-4))+'px';
     panelEl.style.top=Math.max(0,Math.min(y,innerHeight-panelEl.offsetHeight-4))+'px';
   };
+  panelEl.querySelector('[data-fold]').onclick=()=>{
+    rollerMinimized=!rollerMinimized;
+    panelEl.classList.toggle('is-mini',rollerMinimized);
+    panelEl.querySelector('[data-fold]').textContent=rollerMinimized?'Resume':'Minimize';
+    fit(parseFloat(panelEl.style.left),parseFloat(panelEl.style.top));
+  };
+  panelEl.querySelectorAll('[data-face]').forEach(b=>b.onclick=()=>dispatch({type:'DICE_SELECT_GROUP',group:'face',face:Number(b.dataset.face)}));
   fit(parseFloat(panelEl.style.left),parseFloat(panelEl.style.top));
   panelEl.querySelectorAll('[data-action="dice-close"]').forEach(el=>el.onclick=()=>dispatch({type:'DICE_CLOSE'}));
   const form=panelEl.querySelector('.pool-builder');
@@ -11464,9 +11594,13 @@ function bindDiceRollerEvents(root, state, dispatch) {
   root.querySelector('[data-action="dice-reroll-all"]')?.addEventListener('click', () =>
     dispatch({ type: 'DICE_REROLL_ALL' }),
   );
-  root.querySelector('[data-action="dice-start-hits"]')?.addEventListener('click', () =>
-    dispatch({ type: 'DICE_START_HITS' }),
-  );
+  root.querySelector('[data-action="dice-start-hits"]')?.addEventListener('click',()=>{
+    if(state.dicePanel.context.indirect&&!confirm('Confirm the firing unit is unengaged, did not advance and can target this unit indirectly. It cannot start an action after shooting.'))return;
+    dispatch({type:'DICE_START_HITS',confirmIndirect:true});
+  });
+  if(state.dicePanel.stage==='hit' && state.dicePanel.context.indirect)
+    panelEl.querySelectorAll('[data-action^="dice-reroll"]').forEach(el=>el.disabled=true);
+  panelEl.querySelector('[data-advance-unit]')?.addEventListener('click',()=>dispatch({type:'APPLY_ADVANCE'}));
   root.querySelector('[data-action="dice-advance"]')?.addEventListener('click', () =>
     dispatch({ type: 'DICE_ADVANCE_STAGE' }),
   );
@@ -11512,30 +11646,12 @@ function bindDiceRollerEvents(root, state, dispatch) {
     });
     dispatch({ type: 'DICE_CLOSE' });
   });
-  root.querySelector('[data-action="dice-apply-charge"]')?.addEventListener('click', () => {
-    const panel = state.dicePanel;
-    if (!panel || panel.mode !== 'charge') return;
-    const inches = Number(panel.live?.chargeInches ?? panel.summary?.chargeInches) || 0;
-    const player = panel.context?.player;
-    const unitId = panel.context?.unitId;
-    const unitKey = panel.context?.unitKey;
-    if (!player || !unitId) return;
-    dispatch({
-      type: 'APPLY_CHARGE_ROLL',
-      player,
-      unitId,
-      unitKey,
-      inches,
-      targetPlayer: state.combat?.target?.player || null,
-      targetUnitId: state.combat?.target?.unitId || null,
-    });
-    dispatch({
-      type: 'SHOW_TOAST',
-      message: `${panel.context.unitName || 'Unit'} charge move set to ${inches}".`,
-      tone: 'good',
-    });
-    dispatch({ type: 'DICE_CLOSE' });
-  });
+  const chargeButton=panelEl.querySelector('[data-action=dice-apply-charge]');
+  if(chargeButton)chargeButton.onclick=()=>{
+    if(!panelEl.querySelector('[data-charge-to]:enabled'))return dispatch({type:'DICE_CLOSE',declined:true});
+    const targets=[...panelEl.querySelectorAll('[data-charge-to]:checked')].map(el=>el.value);
+    dispatch({type:'APPLY_CHARGE_ROLL',targets});
+  };
   root.querySelectorAll('[data-action="dice-attack-option"]').forEach((btn) => {
     btn.addEventListener('click', () =>
       dispatch({ type: 'DICE_SET_ATTACK_OPTION', key: btn.dataset.key }),
@@ -11890,7 +12006,7 @@ function clearChargeFlagsForPlayer(battleMap, playerKey) {
       ...entry,
       chargeRoll: null,
       chargedThisTurn: false,
-      chargeTarget: null,
+      chargeTarget: null,chargeTargets:[],
     };
     changed = true;
   }
@@ -12199,7 +12315,13 @@ function clearPlayerArmyExtras(state, playerKey) {
   return { battleReady, deadUnits, unitWounds, leaderAttachments, woundKilledUnits, battleShocked, score };
 }
 
+function chargeNotice(state,message){
+  return {...state,toast:{id:'charge-'+Date.now(),message,tone:'warn'}};
+}
+
 function guideReducer(state, action) {
+  if(state.battleMap?.pendingCharge && /^(NEXT_STEP|PREV_STEP|GOTO_STEP|SET_MAP_LAYOUT|MAP_FLIP_HORIZONTAL|MAP_ROTATE_90|MAP_RESET_ORIENTATION|MAP_WITHDRAW_UNIT|MAP_ROTATE_MODEL|LOAD_ARMY|CLEAR_ARMY)$/.test(action.type))
+    return chargeNotice(state,'Finish or cancel the pending charge first.');
   switch (action.type) {
     case 'LOAD_ARMY': {
       const army = normalizeArmy(parseRosterJson(action.json));
@@ -12236,7 +12358,8 @@ function guideReducer(state, action) {
         ...next,
         flow,
         stepIndex: preserveStepIndex(state, flow),
-        battleMap: { ...battleMap, unitsOnMap, losPreview: null },
+        battleMap: { ...battleMap, unitsOnMap, losPreview: null,
+          spentShots:(battleMap.spentShots||[]).filter(id=>!id.startsWith(key+':')) },
       };
     }
 
@@ -12325,6 +12448,7 @@ function guideReducer(state, action) {
         roundSnapshots,
         combat: null,
         dicePanel: null,
+        battleMap:{...state.battleMap,selectedWeapon:null},
       });
       next = clearChargeFlagsIfNeeded(next, state.stepIndex, nextIndex);
       next = awardCpForStepIndex(next, nextIndex);
@@ -12340,6 +12464,7 @@ function guideReducer(state, action) {
         roundSnapshots,
         combat: null,
         dicePanel: null,
+        battleMap:{...state.battleMap,selectedWeapon:null},
       });
       next = clearChargeFlagsIfNeeded(next, state.stepIndex, prevIndex);
       next = awardCpForStepIndex(next, prevIndex);
@@ -12355,6 +12480,7 @@ function guideReducer(state, action) {
         roundSnapshots,
         combat: null,
         dicePanel: null,
+        battleMap:{...state.battleMap,selectedWeapon:null},
       });
       next = clearChargeFlagsIfNeeded(next, state.stepIndex, gotoIndex);
       next = awardCpForStepIndex(next, gotoIndex);
@@ -12487,25 +12613,20 @@ function guideReducer(state, action) {
         const remaining = getRemainingModels(u, getUnitWoundsTaken(state, active.player, u.id));
         if (remaining <= 0 || isUnitDead(state, active.player, u.id)) continue;
         list.forEach((w, i) => {
-          let equipped = Math.max(1, Number(w.count) || 1);
-          // Stale armies / missing count: recover from modelComposition via sourceModel
-          if (equipped <= 1 && w.sourceModel && Array.isArray(u.modelComposition)) {
-            const row = u.modelComposition.find(
-              (c) =>
-                c.name === w.sourceModel ||
-                c.name?.includes(w.sourceModel) ||
-                w.sourceModel.includes(c.name),
-            );
-            if (row && Number(row.count) > equipped) equipped = Number(row.count);
-          }
-          const test = check?.(u.id,w);
-          if (test && !test.count) {
-            blocked.push({id:u.id, index:i, reason:test.reason});
+          const equipped=Math.max(1,Number(w.count)||1);
+          const test=check?.(u.id,w);
+          const single=getUnitInitialModelCount(u)===1;
+          const shotKey=/\bone[ -]shot\b/i.test(w.keywords||'') ? active.player+':'+u.id+':'+kind+':'+i : null;
+          const spent=shotKey && state.battleMap.spentShots?.includes(shotKey);
+          if(spent || (test && !test.count)){
+            const distance=Number.isFinite(test?.nearest)?' · '+test.nearest.toFixed(1)+'″ away':'';
+            const reason=spent?'One Shot already spent':test.reason+distance;
+            blocked.push({id:u.id,index:i,name:w.name,unit:u.name,reason,spent:!!spent});
             return;
           }
-          const firers = Math.min(equipped, remaining, test?.count ?? Infinity);
+          const firers=single?equipped:Math.min(equipped,remaining,test?.count??Infinity);
           weapons.push({
-            ...w,
+            ...w,shotKey,indirect:!!test?.indirect,
             s: boosted && Number(w.s) ? String(Number(w.s)+1) : w.s,
             count: firers,
             firers,
@@ -12519,13 +12640,15 @@ function guideReducer(state, action) {
       const choice = action.unitId ? action : state.battleMap.selectedWeapon;
       const failed = blocked.find(b=>b.id===choice?.unitId && b.index===Number(choice.weaponIndex)) ||
         (!weapons.length && blocked[0]);
-      if (failed) return { ...state, attackWarning: failed.reason };
+      if(failed?.spent && choice?.unitId===failed.id && Number(choice.weaponIndex)===failed.index)
+        return {...state,toast:{id:'spent-'+Date.now(),message:failed.name+' · One Shot already spent',tone:'warn'}};
+      if(failed && !failed.spent)return {...state,attackWarning:failed.reason};
       if (!weapons.length) {
         return {
           ...state,
           toast: {
             id: `toast-${Date.now()}`,
-            message: `No ${isFight ? 'melee' : 'ranged'} weapons on that unit.`,
+            message: blocked[0]?.reason || `No ${isFight ? 'melee' : 'ranged'} weapons on that unit.`,
             tone: 'warn',
           },
         };
@@ -12618,7 +12741,9 @@ function guideReducer(state, action) {
         targetKeywords: [...keywordSet],
         targetModelCount,
       });
-      return { ...state, dicePanel: refineDicePanel(openAttackDicePanel(context, { deferRoll: !weapon })) };
+      context.unavailable=blocked;
+      context.indirect=!!context.weapon.indirect;
+      return {...state,dicePanel:openAttackDicePanel(context,{deferRoll:true})};
     }
 
     case 'DICE_OPEN_LD': {
@@ -12643,7 +12768,20 @@ function guideReducer(state, action) {
     }
 
     case 'DICE_OPEN_ADVANCE': {
-      return { ...state, dicePanel: refineDicePanel(openAdvanceDicePanel()) };
+      const panel=openAdvanceDicePanel(),key=state.battleMap.selectedUnitKey;
+      const e=state.battleMap.unitsOnMap[key],step=state.flow[state.stepIndex];
+      if(e && step?.phase==='movement' && combatSide(state)===e.player){
+        panel.context.unitKey=key;
+        panel.context.unitName=findUnitInArmy(state[e.player].army,e.unitId)?.name;
+      }
+      return {...state,dicePanel:panel};
+    }
+    case 'APPLY_ADVANCE':{
+      const panel=state.dicePanel,map=state.battleMap,step=state.flow[state.stepIndex];
+      const key=panel?.context.unitKey,e=map.unitsOnMap[key];
+      if(!e||panel?.mode!=='advance'||step?.phase!=='movement')return state;
+      return {...state,dicePanel:null,battleMap:{...map,unitsOnMap:{...map.unitsOnMap,[key]:{
+        ...e,advanceRound:step.round,advanceInches:panel.live.advanceInches}}}};
     }
 
     case 'DICE_OPEN_CHARGE': {
@@ -12662,70 +12800,53 @@ function guideReducer(state, action) {
           },
         };
       }
-      const unit = findUnitInArmy(state[player]?.army, unitId);
-      const key = unitKey || mapUnitKey(player, unitId);
-      return {
-        ...state,
-        dicePanel: refineDicePanel(
-          openChargeDicePanel({
-            player,
-            unitId,
-            unitName: unit?.name || entry?.name || 'Unit',
-            unitKey: key,
-          }),
-        ),
-      };
+      const step=state.flow[state.stepIndex];
+      if(!entry || step?.phase!=='charge' || entry.player!==combatSide(state))return chargeNotice(state,'Select a deployed unit from the acting army.');
+      if(battleMap.pendingCharge)return chargeNotice(state,'Finish or cancel the pending charge first.');
+      if(battleMap.declared?.[unitKey]===step.instance)return chargeNotice(state,'This unit already declared a charge.');
+      if(entry.advanceRound===step.round)return chargeNotice(state,'This unit advanced this turn.');
+      const enemies=chargeDistances(state,entry);
+      if(!enemies.length || enemies[0].distance>12.00001)return chargeNotice(state,'No enemy within 12″.');
+      if(enemies[0].distance<=2.00001)return chargeNotice(state,'Already engaged. Select a different unit.');
+      const unit=findUnitInArmy(state[player]?.army,unitId);
+      return {...state,battleMap:{...battleMap,declared:{...battleMap.declared,[unitKey]:step.instance}},
+        dicePanel:openChargeDicePanel({player,unitId,unitName:unit.name,unitKey})};
     }
-
     case 'APPLY_CHARGE_ROLL': {
-      const battleMap = state.battleMap || createEmptyBattleMap();
-      const inches = Math.max(0, Math.floor(Number(action.inches) || 0));
-      const unitKey = action.unitKey || mapUnitKey(action.player, action.unitId);
-      const entry = battleMap.unitsOnMap?.[unitKey];
-      if (!entry) {
-        return {
-          ...state,
-          toast: {
-            id: `toast-${Date.now()}`,
-            message: 'Deploy that unit on the map before setting a charge move.',
-            tone: 'warn',
-          },
-        };
-      }
-      let combat = state.combat;
-      if (action.targetPlayer && action.targetUnitId) {
-        combat = {
-          active: { player: action.player, unitId: action.unitId },
-          target: { player: action.targetPlayer, unitId: action.targetUnitId },
-        };
-      } else if (!combat?.active) {
-        combat = {
-          active: { player: action.player, unitId: action.unitId },
-          target: combat?.target || null,
-        };
-      }
-      return {
-        ...state,
-        combat,
-        battleMap: {
-          ...battleMap,
-          unitsOnMap: {
-            ...battleMap.unitsOnMap,
-            [unitKey]: {
-              ...entry,
-              chargeRoll: inches,
-              chargedThisTurn: true,
-              chargeTarget:
-                action.targetPlayer && action.targetUnitId
-                  ? { player: action.targetPlayer, unitId: action.targetUnitId }
-                  : entry.chargeTarget || null,
-            },
-          },
-          selectedUnitKey: unitKey,
-        },
-      };
+      const panel=state.dicePanel,map=state.battleMap;
+      if(panel?.mode!=='charge'||map.pendingCharge)return state;
+      const key=panel.context.unitKey,entry=map.unitsOnMap[key],roll=panel.live.chargeInches;
+      if(!entry||entry.player!==combatSide(state))return state;
+      const eligible=chargeDistances(state,entry).filter(t=>t.distance<=Math.min(12,roll)+.00001);
+      const targets=[...new Set(action.targets||[])];
+      if(!targets.length||targets.some(k=>!eligible.some(t=>t.key===k)))return chargeNotice(state,'Choose a reachable target first.');
+      const pendingCharge={key,targets,origin:entry.models,roll};
+      const models=entry.models.map(m=>({...m,chargeTravel:0}));
+      return {...state,dicePanel:null,battleMap:{...map,pendingCharge,selectedUnitKey:key,
+        unitsOnMap:{...map.unitsOnMap,[key]:{...entry,models,chargeRoll:roll,chargedThisTurn:false}}}};
+    }
+    case 'FINISH_CHARGE':
+    case 'CANCEL_CHARGE': {
+      const map=state.battleMap,c=map.pendingCharge;
+      if(!c)return state;
+      const entry=map.unitsOnMap[c.key],finish=action.type==='FINISH_CHARGE';
+      const issue=finish&&chargeFinishProblem(state);
+      if(issue)return chargeNotice(state,issue);
+      const updated={...entry,models:finish?entry.models:c.origin,chargedThisTurn:finish,
+        chargeTargets:finish?c.targets:[],chargeRoll:finish?c.roll:null};
+      return {...state,battleMap:{...map,pendingCharge:null,unitsOnMap:{...map.unitsOnMap,[c.key]:updated}}};
     }
 
+    case 'DICE_START_HITS': {
+      const panel=state.dicePanel;
+      if(panel?.stage!=='weapon')return state;
+      const key=panel.context.weapon?.shotKey;
+      const spent=state.battleMap.spentShots||[];
+      if(key && spent.includes(key))return {...state,toast:{id:'spent-'+Date.now(),message:'One Shot already spent',tone:'warn'}};
+      if(panel.context.indirect && !action.confirmIndirect)return chargeNotice(state,'Confirm eligibility for indirect fire.');
+      const dicePanel=dicePanelReducer(panel,action);
+      return {...state,dicePanel,battleMap:key?{...state.battleMap,spentShots:[...spent,key]}:state.battleMap};
+    }
     case 'DICE_CLOSE':
     case 'DICE_FREE_ROLL':
     case 'DICE_SET_TARGET':
@@ -12740,7 +12861,6 @@ function guideReducer(state, action) {
     case 'DICE_REMOVE_SELECTED':
     case 'DICE_REROLL_ALL':
     case 'DICE_PICK_WEAPON':
-    case 'DICE_START_HITS':
     case 'DICE_RESOLVE_SUSTAINED':
     case 'DICE_SET_ATTACK_OPTION':
     case 'DICE_REROLL_FAILED':
@@ -13636,7 +13756,7 @@ function guideReducer(state, action) {
       const same =
         cur &&
         next &&
-        cur.unitId === next.unitId &&
+        cur.player === next.player && cur.unitId === next.unitId &&
         cur.weaponIndex === next.weaponIndex;
       const selectedWeapon = same ? null : next;
 
@@ -13647,7 +13767,7 @@ function guideReducer(state, action) {
         const stepPlayer = combatSide(state);
         if (!stepPlayer || action.player === stepPlayer) {
           combat = {
-            active: { player: action.player, unitId: action.unitId },
+            active: { player: action.player, unitId: getUnitGroupInfo(state[action.player]?.army, state.leaderAttachments?.[action.player] || {}, action.unitId).groupId },
             target: combat?.target || null,
           };
         }
@@ -13681,11 +13801,21 @@ function guideReducer(state, action) {
       const entry = battleMap.unitsOnMap?.[action.unitKey];
       if (!entry) return state;
       const moveMap = new Map((action.moves || []).map((m) => [m.id, m]));
+      const charging=state.flow[state.stepIndex]?.phase==='charge';
+      if(charging){
+        const c=battleMap.pendingCharge;
+        if(!c || c.key!==action.unitKey)return chargeNotice(state,'Roll and select charge targets before moving this unit.');
+        for(const m of entry.models){
+          const to=moveMap.get(m.id);
+          if(to && (m.chargeTravel||0)+Math.hypot(m.x-to.x,m.y-to.y)>c.roll+.00001)
+            return chargeNotice(state,'Move exceeds the '+c.roll+'″ charge budget.');
+        }
+      }
       const models = entry.models.map((m) => {
         const next = moveMap.get(m.id);
         if (!next) return m;
         const step=state.flow[state.stepIndex];
-        const travelled=step?.phase==='movement' ? {
+        const travelled=charging?{chargeTravel:(m.chargeTravel||0)+Math.hypot(m.x-next.x,m.y-next.y)}:step?.phase==='movement' ? {
           moveKey:step.instance,
           moved:(m.moveKey===step.instance?m.moved:0)+Math.hypot(m.x-next.x,m.y-next.y)
         } : {};
@@ -14516,7 +14646,7 @@ function phaseHint(state) {
   if (step.phase === 'shooting') return 'Click your unit (attacker) · Click enemy (target) · Check LoS & weapons.';
   if (step.phase === 'fight') return 'Select fighters · Resolve attacks on the table · Track wounds here.';
   if (step.phase === 'movement') return 'Select a unit · Drag models · Use move rings as a guide.';
-  if (step.phase === 'charge') return 'Select unit · Charge (2D6) · Move up to that many inches into Engagement Range.';
+  if (step.phase === 'charge') return state.battleMap.pendingCharge?'Move each model closer · Engage all chosen targets · Finish or cancel':'Within 12″ · Check advance or fall back · Declare once, then choose targets';
   if (step.phase === 'command') return 'Both sides gain Core CP · Resolve battle-shock & command abilities.';
   return step.detail || '';
 }
@@ -14599,12 +14729,16 @@ function renderSimChrome(state) {
   const fightStage=step?.instance && fight?.key===step.instance ? fight.stage : 'Pile in';
   const sw=state.battleMap?.selectedWeapon;
   let blocked=false;
-  if (sw && state.combat?.active && state.combat?.target && step?.phase==='shooting') {
-    const w=state[state.combat.active.player].army.units.find(u=>u.id===sw.unitId)?.rangedWeapons[sw.weaponIndex];
+  if (sw && state.combat?.active && state.combat?.target && ['shooting','fight'].includes(step?.phase)) {
+    const w=state[state.combat.active.player].army.units.find(u=>u.id===sw.unitId)?.[step.phase==='fight'?'meleeWeapons':'rangedWeapons']?.[sw.weaponIndex];
     const test=w && checkAttack(state)?.(sw.unitId,w);
     blocked=!!test && !test.count;
-    if (test) hint=w.name+' · '+(test.count?Math.min(test.count,w.count||1)+' possible firer(s)':test.reason)+
+    if (test) hint=w.name+' · '+(test.indirect?'Indirect fire':test.count?test.count+' eligible model(s)':test.reason)+
       (Number.isFinite(test.nearest)?' · nearest '+test.nearest.toFixed(1)+'″':'');
+  }
+  if(state.started && state.stepIndex===state.flow.length-1){
+    const left=totalScore(p1.score),right=totalScore(p2.score);
+    hint='Final VP · '+left+' – '+right+' · '+(left===right?'Tied':(left>right?p1:p2).name+' leads')+' · Review Mission or export from Table';
   }
   const session = state.session || {};
 
@@ -14613,7 +14747,7 @@ function renderSimChrome(state) {
       <div class="pro-chrome-top">
         <div class="pro-brand-block">
           <div class="sim-brand">Battle Companion</div>
-          <span class="pro-edition-badge">2.2 Beta</span>
+          <span class="pro-edition-badge">2.3 Beta</span>
         </div>
         <div class="pro-session-chip" title="Shared table session">
           <span class="pro-session-dot role-${esc(session.role || 'solo')}"></span>
@@ -14683,7 +14817,7 @@ function renderSimChrome(state) {
       <div class="pro-context-bar">
         <span class="pro-context-label">Now</span>
         <span class="pro-context-hint">${step?.phase==='fight' ? `<select aria-label="Fight step" data-fight-stage>${['Pile in','Fights First','Remaining fights','Consolidate','End fight'].map(t=>`<option ${t===fightStage?'selected':''}>${t}</option>`).join('')}</select>
-          <button class="ui-btn" data-action="fight-side">P${combatSide(state)==='player1'?1:2} acting · Switch</button>` : esc(hint)}</span>
+          <button class="ui-btn" data-action="fight-side">P${combatSide(state)==='player1'?1:2} acting · Switch</button> ${sw && state.combat?.target?esc(hint):'Pick fighter → target → Roll fight'}` : esc(hint)}</span>
         ${renderRollAttacksBtn(state,blocked)}
         ${renderChargeRollBtn(state)}
         <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="dice-open-generic" title="Ad hoc dice tray">Dice</button>
@@ -14941,13 +15075,16 @@ function renderChargeRollBtn(state) {
   const entry = state.battleMap?.selectedUnitKey
     ? state.battleMap.unitsOnMap?.[state.battleMap.selectedUnitKey]
     : null;
-  const rolled = entry?.chargeRoll != null ? Number(entry.chargeRoll) : null;
-  const label = rolled != null ? `Charge ${rolled}"` : 'Charge 2D6';
-  const title =
-    rolled != null
-      ? `Charge move set to ${rolled}" — click to re-roll 2D6`
-      : 'Select a unit, then roll 2D6 for charge range (becomes M this phase)';
-  return `<button type="button" class="ui-btn ${rolled != null ? 'ui-btn-ghost' : 'ui-btn-primary'} ui-btn-tiny" data-action="dice-open-charge" title="${esc(title)}">${esc(label)}</button>`;
+  const pending=state.battleMap.pendingCharge;
+  if(pending){
+    const models=state.battleMap.unitsOnMap[pending.key].models;
+    const left=Math.max(0,pending.roll-Math.max(...models.map(m=>m.chargeTravel||0)));
+    return `<strong>${left.toFixed(1)}″ left</strong><button class="ui-btn ui-btn-primary" data-action="finish-charge">Finish charge</button>
+    <button class="ui-btn" data-action="cancel-charge">Cancel move</button>`;
+  }
+  const spent=state.battleMap.declared?.[state.battleMap.selectedUnitKey]===step.instance;
+  const eligible=entry && entry.player===combatSide(state) && !spent;
+  return `<button type="button" class="ui-btn ui-btn-primary" data-action="dice-open-charge" ${eligible?'':'disabled'}>${spent?'Declared':eligible?'Declare · 2D6':'Select friendly unit'}</button>`;
 }
 
 function collectModelHighlights(state) {
@@ -15155,6 +15292,11 @@ function getSelectedRadii(state) {
   const groupUnits = getCombatDisplayUnits(army, attachments, groupUnitId);
   const groupIds = new Set(groupUnits.map((u) => u.id));
   const sw = bm.selectedWeapon;
+  const swInGroup = sw && (!sw.player || sw.player === entry.player) &&
+    Number.isInteger(sw.weaponIndex) && groupIds.has(sw.unitId);
+  if (isFightAction && swInGroup && !modelBelongsToUnit(model,sw.unitId)) {
+    model = entry.models.find(m => modelBelongsToUnit(m,sw.unitId)) || model;
+  }
 
   const radii = [];
   const baseR = Number(model.radiusIn) || 0;
@@ -15165,7 +15307,7 @@ function getSelectedRadii(state) {
       x: model.x,
       y: model.y,
       // Measure from base edge, not center
-      radius: Math.max(0,parseMoveInches(moveUnit?.statsLine, moveUnit?.stats) -
+      radius: Math.max(0,parseMoveInches(moveUnit?.statsLine, moveUnit?.stats) + (entry.advanceRound===step.round?entry.advanceInches||0:0) -
         (model.moveKey===step.instance ? model.moved : 0)) + baseR,
     });
   }
@@ -15178,7 +15320,7 @@ function getSelectedRadii(state) {
         x: model.x,
         y: model.y,
         // Charge roll replaces M for this phase — measure from base edge
-        radius: chargeInches + baseR,
+        radius: Math.max(0,chargeInches-(model.chargeTravel||0)) + baseR,
         label: `Charge ${chargeInches}"`,
       });
     }
@@ -15227,7 +15369,7 @@ function getSelectedRadii(state) {
     }
   };
 
-  const swInGroup = sw && Number.isInteger(sw.weaponIndex) && groupIds.has(sw.unitId);
+  if (isFightAction) return radii;
 
   if (swInGroup) {
     const unit = findUnitInArmy(army, sw.unitId);
@@ -15596,6 +15738,8 @@ function bindBattleSimEvents(root, state, dispatch) {
   onTool('edit-board',()=>editBattlefield(state,dispatch));
   onTool('link-table',()=>dispatch({type:'LINK_TABLE',pass:true}));
   onTool('link-settings',()=>dispatch({type:'LINK_TABLE'}));
+  onTool('finish-charge',()=>dispatch({type:'FINISH_CHARGE'}));
+  onTool('cancel-charge',()=>dispatch({type:'CANCEL_CHARGE'}));
   onTool('mission',()=>openMission(state,dispatch));
   onTool('undo',()=>dispatch({type:'UNDO_ACTION'}));
   onTool('focus-map',()=>{
@@ -15880,6 +16024,7 @@ function bindBattleSimEvents(root, state, dispatch) {
         type: 'MAP_SELECT_WEAPON',
         unitId: btn.dataset.unitId,
         weaponIndex: Number(btn.dataset.weaponIndex),
+        player:btn.dataset.player,
       });
     });
   });
@@ -16433,7 +16578,7 @@ try {
   state = guideReducer(state, { type: 'RESTORE' });
 
   const undo = [];
-  const tracked = /^(ADJUST_SCORE|FIGHT_CHOICE|TOGGLE_BATTLE_READY|ADJUST_UNIT_WOUNDS|TOGGLE_BATTLE_SHOCK|SET_MISSION|MAP_MOVE_MODELS|MAP_ROTATE_MODEL|MAP_DEPLOY_UNIT|MAP_WITHDRAW_UNIT|MAP_FLIP_HORIZONTAL|MAP_ROTATE_90|MAP_RESET_ORIENTATION|MAP_ADD_SPECIAL_MARKER|MAP_MOVE_SPECIAL|MAP_REMOVE_SPECIAL_MARKER|SPEND_STRATAGEM|UNSPEND_STRATAGEM|NEXT_STEP|PREV_STEP|GOTO_STEP|SET_MAP_LAYOUT|SET_LEADER_ATTACHMENT|TOGGLE_UNIT_DEAD|TOGGLE_UNIT_USED|SET_HULL|APPLY_CHARGE_ROLL)$/;
+  const tracked = /^(ADJUST_SCORE|FIGHT_CHOICE|TOGGLE_BATTLE_READY|ADJUST_UNIT_WOUNDS|TOGGLE_BATTLE_SHOCK|SET_MISSION|MAP_MOVE_MODELS|MAP_ROTATE_MODEL|MAP_DEPLOY_UNIT|MAP_WITHDRAW_UNIT|MAP_FLIP_HORIZONTAL|MAP_ROTATE_90|MAP_RESET_ORIENTATION|MAP_ADD_SPECIAL_MARKER|MAP_MOVE_SPECIAL|MAP_REMOVE_SPECIAL_MARKER|SPEND_STRATAGEM|UNSPEND_STRATAGEM|NEXT_STEP|PREV_STEP|GOTO_STEP|SET_MAP_LAYOUT|SET_LEADER_ATTACHMENT|TOGGLE_UNIT_DEAD|TOGGLE_UNIT_USED|SET_HULL|APPLY_ADVANCE|APPLY_CHARGE_ROLL|FINISH_CHARGE|CANCEL_CHARGE)$/;
   let saveTimer = null;
 
   function flushSave() {
@@ -16499,6 +16644,13 @@ try {
     }
     if(state.dicePanel?.open && /^DICE_OPEN_/.test(action.type) &&
       !confirm('Replace the open dice tray and its current results?'))return;
+    const pending=state.dicePanel;
+    const leaving=/^(NEXT_STEP|PREV_STEP|GOTO_STEP|FIGHT_CHOICE|DICE_CLOSE|SET_MAP_LAYOUT|MAP_WITHDRAW_UNIT|LOAD_ARMY|CLEAR_ARMY)$/.test(action.type);
+    if(leaving && !action.declined && pending?.open && (pending.mode==='charge' || (pending.mode==='attack' &&
+       pending.stage!=='weapon' && (pending.stage!=='done'||pending.applyResult?.woundsApplied)))){
+      if(!confirm(pending.mode==='charge'?'Abandon this charge? The declaration stays spent.':'Discard these dice and any unapplied damage? Cancel to resume.'))return;
+      if(!/^(NEXT_STEP|PREV_STEP|GOTO_STEP|FIGHT_CHOICE|DICE_CLOSE)$/.test(action.type))state={...state,dicePanel:null};
+    }
     const previous=state;
     let exception='';
     if (action.type==='NEXT_STEP') {
@@ -16540,6 +16692,8 @@ try {
       if (exception) changes.push(exception);
       if (action.type==='SET_MISSION') for (const a of action.awards||[]) changes.push(a.reason);
       if (action.type==='FIGHT_CHOICE') changes.push(action.stage+' • '+action.side);
+      if(action.type==='FINISH_CHARGE' && !state.battleMap.pendingCharge)changes.push('Charge completed');
+      if(action.type==='DICE_START_HITS' && previous.dicePanel?.context?.weapon?.shotKey)changes.push(previous.dicePanel.context.weapon.name+' spent');
       if (action.type==='APPLY_ALLOCATION') changes.push('Damage • '+previous.dicePanel?.applyResult?.woundsApplied+'W');
       for (const side of ['player1','player2']) {
         for (const k of ['cp','primary','secondary','ready']) {
@@ -16569,13 +16723,13 @@ try {
       return;
     }
 
-    if (PATCH_ACTIONS.has(action.type) && patchSimChrome(root, state, dispatch, action)) {
+    if (PATCH_ACTIONS.has(action.type) && !(action.type==='ADJUST_SCORE'&&state.stepIndex===state.flow.length-1) && patchSimChrome(root, state, dispatch, action)) {
       syncMapInteractionRuntime(state, dispatch);
       return;
     }
 
     const oldTray=root.querySelector('.dice-tray');
-    const oldPanel=root.querySelector('.dice-float');
+    const oldPanel=root.querySelector('.dice-panel-body');
     const panelScroll=oldPanel?.scrollTop, trayScroll=oldTray?.scrollTop;
     const draft=oldPanel?.querySelector('.pool-builder');
     const previousCount=previous.dicePanel?.live?.active;
@@ -16584,7 +16738,7 @@ try {
     const sameStage=state.dicePanel?.stage===previous.dicePanel?.stage && !/^DICE_OPEN_/.test(action.type);
     renderGuide(root, state, dispatch);
     if(oldPanel && sameStage){
-      const tray=root.querySelector('.dice-tray'), panel=root.querySelector('.dice-float');
+      const tray=root.querySelector('.dice-tray'), panel=root.querySelector('.dice-panel-body');
       const form=panel?.querySelector('.pool-builder');
       if(form && preserveDraft && action.type!=='DICE_FREE_ROLL'){
         form.elements.count.value=draft.elements.count.value;

@@ -57,7 +57,7 @@ export function renderWeaponTable(weapons, type, keywordRuleIndex = {}, context 
   if (!weapons?.length) return '';
   const isRanged = type === 'ranged';
   const skillCol = isRanged ? 'BS' : 'WS';
-  const selectable = !!options.selectableRange && isRanged && context;
+  const selectable = !!options.selectableRange && context;
   const selectedIndex = options.selectedWeaponIndex;
   // Datasheet side panels: put keywords on a full-width row so Blast / [CLOSE-QUARTERS] etc. stay readable
   const keywordsBelow = !!options.keywordsBelow;
@@ -76,7 +76,7 @@ export function renderWeaponTable(weapons, type, keywordRuleIndex = {}, context 
       const countBadge = ` <span class="weapon-count">×${count}</span>`;
       const displayName = `${w.name}`;
       const titleBits = [
-        `${count} model${count === 1 ? '' : 's'} equipped`,
+        `${count} weapon${count === 1 ? '' : 's'} equipped`,
         w.sourceModel ? `on ${w.sourceModel}` : '',
         selectable ? 'Click to select for range / attacks' : '',
       ]

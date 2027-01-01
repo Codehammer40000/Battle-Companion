@@ -1,3 +1,21 @@
+import { chargeDistances } from '../battleSim/checks.js';
+let rollerMinimized=false;
+
+function rollProgress(panel){
+  if(panel.mode!=='attack')return '';
+  const stages=[['weapon','Profile'],['gather','Attacks'],['hit','Hit'],['wound','Wound'],['save','Save'],['fnp','FNP'],['done','Result']];
+  const current=stages.findIndex(([key])=>key===panel.stage);
+  return '<div class="roll-progress">'+stages.map(([key,name],i)=>
+    `<span class="${i<current?'past':i===current?'now':''}" ${i===current?'aria-current="step"':''}>${name}</span>`).join('')+'</div>';
+}
+
+function faceTotals(active,faces){
+  if(!active.length || faces>12)return '';
+  const bins=Array.from({length:faces},(_,i)=>active.filter(d=>d.value===i+1));
+  return '<div class="roll-bins" aria-label="Select dice by value">'+bins.map((dice,i)=>
+    `<button type="button" data-face="${i+1}" aria-label="Select ${dice.length} dice showing ${i+1}" aria-pressed="${!!dice.length&&dice.every(d=>d.selected)}" ${dice.length?'':'disabled'}><b>${i+1}</b><span>×${dice.length}</span></button>`).join('')+'</div>';
+}
+
 /**
  * Floating 40k dice tray — tap to select, add dice, drag to move.
  */
@@ -102,7 +120,7 @@ function failLabel(panel) {
 
 export function renderDiceRollerPanel(state) {
   const panel = state.dicePanel;
-  if (!panel?.open) return '';
+  if (!panel?.open){rollerMinimized=false;return '';}
   const live = panel.live || {};
   const need = trayStageNeed(panel);
   const mod = Number(panel.modifier) || 0;
@@ -111,17 +129,24 @@ export function renderDiceRollerPanel(state) {
   const pos = panel.pos || { x: 24, y: 120 };
 
   const free=panel.mode==='generic';
+  const charge=panel.mode==='charge';
+  const targets=charge?chargeDistances(state,state.battleMap.unitsOnMap[ctx.unitKey]).filter(t=>t.distance<=12.00001):[];
+  const reachable=targets.filter(t=>t.distance<=live.chargeInches+.00001);
+  const chargeList=charge?`<fieldset class="charge-targets"><legend>Choose charge targets · ${live.chargeInches}″ maximum</legend>
+    ${targets.map(t=>`<label><input type="checkbox" data-charge-to value="${esc(t.key)}" ${reachable.includes(t)?(t===reachable[0]?'checked':''):'disabled'}>
+      ${esc(t.name)} <span>${t.distance.toFixed(1)}″</span></label>`).join('')}
+    ${!reachable.length?'<p>No reachable enemy. Reroll if allowed or end the attempt.</p>':''}</fieldset>`:'';
   const fixed=['charge','advance','battleshock'].includes(panel.mode);
   const editable=!['weapon','done','apply'].includes(panel.stage);
   const active=(panel.pool||[]).filter(d=>!d.removed);
   const selected=active.filter(d=>d.selected).length;
   const faces=active[0]?.faces||ctx.faces||6;
   const sum=active.reduce((n,d)=>n+d.value,0);
-  const targets=n=>Array.from({length:n-1},(_,i)=>'<option value="'+(i+2)+'" '+(need===i+2?'selected':'')+'>'+(i+2)+'+</option>').join('');
+  const targetOptions=n=>Array.from({length:n-1},(_,i)=>'<option value="'+(i+2)+'" '+(need===i+2?'selected':'')+'>'+(i+2)+'+</option>').join('');
   const builder=free?`<form class="pool-builder">
     <label>Dice<input type="number" min="1" max="200" value="${Math.min(200,active.length||1)}" required name="count"></label>
     <label>Type<select name="faces"><option value="6">D6</option><option value="3" ${faces===3?'selected':''}>D3</option></select></label>
-    <label>Target<select name="need">${targets(faces)}</select></label>
+    <label>Target<select name="need">${targetOptions(faces)}</select></label>
     <button type="submit" class="ui-btn ui-btn-primary">Roll pool</button>
     <div>${[1,2,5,10,20,40].map(n=>`<button class="ui-btn" type="submit" value="${n}" formnovalidate>${n}×</button>`).join('')}</div>
     </form>`:'';
@@ -153,7 +178,7 @@ export function renderDiceRollerPanel(state) {
           .map((s) => s.trim())
           .filter((s) => /sustained|lethal|devastating/i.test(s))
       : []);
-  const canPickWeapon = panel.mode === 'attack' && (panel.stage === 'weapon' || panel.stage === 'hit');
+  const canPickWeapon = panel.mode === 'attack' && panel.stage === 'weapon';
   const weaponPicker = canPickWeapon
     ? `<div class="dice-weapon-block">
         ${
@@ -171,7 +196,7 @@ export function renderDiceRollerPanel(state) {
             : `<div class="dice-weapon-selected is-empty">Select a weapon profile below</div>`
         }
         <div class="dice-weapon-picker" role="listbox" aria-label="Weapon profiles">
-          <span class="dice-mod-label">Profiles</span>
+          <span class="dice-mod-label">Choose profile · ${weapons.length} available</span>
           ${weapons
             .map((w, i) => {
               const key = `${w.unitId || ''}::${w.weaponIndex ?? i}`;
@@ -184,10 +209,11 @@ export function renderDiceRollerPanel(state) {
                     w.unitId === selectedWeapon.unitId &&
                     Number(w.count) === Number(selectedWeapon.count)));
               const label = w.displayName || `${w.name}${w.count > 1 ? ` ×${w.count}` : ''}`;
-              return `<button type="button" class="dice-weapon-btn ${active ? 'is-weapon-selected' : ''}" data-action="dice-pick-weapon" data-list-index="${i}" data-unit-id="${esc(w.unitId || '')}" data-weapon-index="${w.weaponIndex ?? i}" role="option" aria-selected="${active ? 'true' : 'false'}" title="A ${esc(w.a)} · S ${esc(w.s)} · AP ${esc(w.ap)} · D ${esc(w.d)} · ${w.firers || w.count || 1} firer(s)">${active ? '<span class="dice-weapon-check" aria-hidden="true">✓</span> ' : ''}<span class="dice-weapon-btn-name">${esc(label)}</span></button>`;
+              return `<button type="button" class="dice-weapon-btn ${active ? 'is-weapon-selected' : ''}" data-action="dice-pick-weapon" data-list-index="${i}" data-unit-id="${esc(w.unitId || '')}" data-weapon-index="${w.weaponIndex ?? i}" role="option" aria-selected="${active ? 'true' : 'false'}" title="A ${esc(w.a)} · S ${esc(w.s)} · AP ${esc(w.ap)} · D ${esc(w.d)} · ${w.firers || w.count || 1} firer(s)">${active ? '<span class="dice-weapon-check" aria-hidden="true">✓</span> ' : ''}<span class="dice-weapon-btn-name">${esc(w.name)} ×${esc(w.firers||1)}<small>${esc(w.unitName)} · A ${esc(w.a)} · S ${esc(w.s)} · AP ${esc(w.ap)} · D ${esc(w.d)}</small></span></button>`;
             })
             .join('') || '<span class="dice-empty">No weapons</span>'}
         </div>
+        ${(ctx.unavailable||[]).map(w=>`<div class="blocked-profile"><b>${esc(w.name)}</b> · ${esc(w.unit)}<br>${esc(w.reason)}</div>`).join('')}
       </div>`
     : panel.mode === 'attack' && selectedWeapon
       ? `<div class="dice-weapon-selected dice-weapon-selected-sticky" aria-live="polite">
@@ -234,10 +260,10 @@ export function renderDiceRollerPanel(state) {
 
   let advanceLabel = '';
   if (panel.mode === 'attack') {
-    if (panel.stage === 'weapon') advanceLabel = 'Roll attacks';
+    if (panel.stage === 'weapon') advanceLabel = ctx.weapon?.shotKey?'Fire One Shot':ctx.weaponAbilities?.torrent?'Resolve automatic hits':'Roll attacks';
     else if (panel.stage === 'gather') {
       const n = live.gatherAttacks ?? panel.summary?.gathered ?? 0;
-      advanceLabel = `Confirm ${n} attack${n === 1 ? '' : 's'} → Hit`;
+      advanceLabel = `Confirm ${n} base attacks → ${ctx.weaponAbilities?.torrent?'Wound':'Hit'}`;
     } else if (panel.stage === 'hit') advanceLabel = 'Keep hits → Wound';
     else if (panel.stage === 'wound') advanceLabel = 'Keep wounds → Save';
     else if (panel.stage === 'save' && ctx.damageTargets?.length>1) advanceLabel='Resolve saves in order';
@@ -245,7 +271,7 @@ export function renderDiceRollerPanel(state) {
     else if (panel.stage === 'fnp') advanceLabel = 'Apply damage';
   }
 
-  const showMods =
+  const showMods = editable &&
     panel.stage !== 'weapon' &&
     panel.stage !== 'gather' &&
     panel.mode !== 'battleshock' &&
@@ -254,7 +280,8 @@ export function renderDiceRollerPanel(state) {
 
   const ab = ctx.weaponAbilities || {};
   const optionBtns = [];
-  if (panel.mode === 'attack' && (ab.rapidFire > 0 || ab.melta > 0)) {
+  if(ctx.indirect && panel.stage==='weapon')optionBtns.push({key:'spotted',label:'Stationary + spotted',active:ctx.spotted,title:'Remained stationary and target visible to a friendly unit'});
+  if (panel.stage==='weapon' && panel.mode === 'attack' && (ab.rapidFire > 0 || ab.melta > 0)) {
     optionBtns.push({
       key: 'halfRange',
       label: ctx.halfRange ? 'Half range ON' : 'Half range',
@@ -272,7 +299,7 @@ export function renderDiceRollerPanel(state) {
       title: 'Heavy: +1 to hit if eligible (unengaged, not set up this turn and moved at most 3 inches)',
     });
   }
-  if (panel.mode === 'attack' && ctx.kind==='ranged' && !ab.ignoresCover && ['hit','gather','weapon'].includes(panel.stage)) {
+  if (panel.mode === 'attack' && ctx.kind==='ranged' && !ctx.indirect && !ab.ignoresCover && ['hit','gather','weapon'].includes(panel.stage)) {
     optionBtns.push({
       key: 'coverBonus',
       label: ctx.coverBonus ? 'Cover ON' : 'Cover',
@@ -322,9 +349,10 @@ export function renderDiceRollerPanel(state) {
       : '';
 
   return `
-    <div class="dice-float" data-dice-float="1" style="left:${Number(pos.x) || 0}px;top:${Number(pos.y) || 0}px" role="dialog" aria-labelledby="dice-panel-title">
+    <div class="dice-float roll-console ${rollerMinimized?'is-mini':''}" data-dice-float="1" style="left:${Number(pos.x) || 0}px;top:${Number(pos.y) || 0}px" role="dialog" aria-labelledby="dice-panel-title">
       <div class="dice-panel-header" data-dice-drag="1">
         <div>
+          <small class="roll-owner">${panel.mode==='attack'?(ctx.kind==='melee'?'FIGHT':'SHOOTING')+' / '+(['save','fnp'].includes(panel.stage)?'DEFENDER':'ATTACKER'):'DICE TRAY'}</small>
           <h2 id="dice-panel-title">${esc(stageTitle(panel))}</h2>
           <p class="dice-panel-meta">
             ${
@@ -338,14 +366,17 @@ export function renderDiceRollerPanel(state) {
             ${panel.stage === 'save' && ctx.saveProfile ? ` · ${esc(ctx.saveProfile.label)}` : ''}
           </p>
         </div>
+        <button type="button" class="ui-btn" data-fold>${rollerMinimized?'Resume':'Minimize'}</button>
         <button type="button" class="unit-modal-close" data-action="dice-close" aria-label="Close">×</button>
       </div>
+      ${rollProgress(panel)}
       <div class="dice-panel-body">
         ${builder}
         ${editable?'<div class="dice-rules-strip">'+rulesStrip(panel)+'</div>':''}
         ${panel.stage==='save' && ctx.damageTargets?.length>1 ? '<p>Rolls resolve lowest first. Preview uses the first group. Remaining saves follow the current model.</p>' : ''}
         ${weaponPicker}
         ${optionsHtml}
+        ${ctx.indirect?`<p class="blocked-profile">Indirect fire · Cover applies · No hit rerolls · Unmodified ${ctx.spotted?'1–3':'1–5'} fail</p>`:''}
         ${
           showMods
             ? `<div class="dice-mod-row" role="group" aria-label="Modifier">
@@ -360,12 +391,12 @@ export function renderDiceRollerPanel(state) {
             : ''
         }
         ${
-          panel.stage !== 'weapon'
+          editable
             ? `<div class="dice-tray" data-dice-tray="1">${diceHtml || '<p class="dice-empty">No dice — add some.</p>'}</div>`
             : ''
         }
         ${
-          panel.stage !== 'weapon'
+          editable
             ? `<div class="dice-live-stats" aria-live="polite">
             ${free?'<span>Total '+sum+'</span>':''}
             ${
@@ -376,7 +407,7 @@ export function renderDiceRollerPanel(state) {
                   : panel.mode === 'charge'
                     ? `<span>Dice ${live.active ?? 0}</span>
                        <span class="tone-good">Charge move ${live.chargeInches ?? 0}"</span>
-                       <span class="tone-crit">= M this phase</span>`
+                       <span>Choose targets below</span>`
                   : panel.stage === 'gather'
                     ? `<span>Dice ${live.active ?? 0}</span>
                        <span class="tone-crit">A ${esc(live.gatherLabel || ctx.attackExpr?.label || '')}</span>
@@ -390,8 +421,11 @@ export function renderDiceRollerPanel(state) {
           </div>`
             : ''
         }
+        ${editable&&!fixed?faceTotals(active,faces):''}
+        ${chargeList}
+        ${panel.stage==='done'?`<div class="roll-result"><b>${panel.applyResult?.woundsApplied||0}</b> wounds to apply · ${esc(ctx.targetName)}</div>`:''}
         ${summaryBits.length ? `<div class="dice-summary">${summaryBits.map((b) => `<span>${esc(b)}</span>`).join('')}</div>` : ''}
-        <div class="dice-actions">
+        <div class="dice-actions roll-edit">
           ${editable?`
             <button type="button" class="ui-btn" data-action="dice-reroll-selected" ${selected?'':'disabled'}>Reroll selected (${selected})</button>
             <button type="button" class="ui-btn" data-action="dice-select-all">Select all</button>
@@ -403,17 +437,6 @@ export function renderDiceRollerPanel(state) {
               <button type="button" class="ui-btn" data-action="dice-add-die" data-count="5">+5</button>
               <button type="button" class="ui-btn ui-btn-danger" data-action="dice-remove-selected" ${selected?'':'disabled'}>Remove selected</button>`:''}
           `:''}
-          ${
-            panel.mode === 'battleshock'
-              ? `<button type="button" class="ui-btn ui-btn-primary" data-action="dice-reroll-ld">Reroll ${panel.context.count || 2}D6</button>
-                 <button type="button" class="ui-btn ${panel.summary?.success ? 'ui-btn-ghost' : 'ui-btn-danger'}" data-action="dice-apply-ld">${panel.summary?.success ? 'Clear shock' : 'Mark shocked'}</button>`
-              : ''
-          }
-          ${
-            panel.mode === 'charge'
-              ? `<button type="button" class="ui-btn ui-btn-primary" data-action="dice-apply-charge">Set charge move ${esc(live.chargeInches ?? panel.summary?.chargeInches ?? 0)}"</button>`
-              : ''
-          }
           ${
             panel.mode === 'attack' &&
             panel.stage === 'hit' &&
@@ -434,6 +457,25 @@ export function renderDiceRollerPanel(state) {
               ? `<button type="button" class="ui-btn ui-btn-ghost" data-action="dice-hazard-roll" title="Hazardous: roll after resolving attacks">Hazard roll</button>`
               : ''
           }
+        </div>
+        ${
+          panel.log?.length
+            ? `<details class="dice-log"><summary>Roll log</summary><ul>${panel.log.map((l) => `<li>${esc(l)}</li>`).join('')}</ul></details>`
+            : ''
+        }
+      </div>
+      <div class="roll-footer">
+          ${
+            panel.mode === 'battleshock'
+              ? `<button type="button" class="ui-btn ui-btn-primary" data-action="dice-reroll-ld">Reroll ${panel.context.count || 2}D6</button>
+                 <button type="button" class="ui-btn ${panel.summary?.success ? 'ui-btn-ghost' : 'ui-btn-danger'}" data-action="dice-apply-ld">${panel.summary?.success ? 'Clear shock' : 'Mark shocked'}</button>`
+              : ''
+          }
+          ${
+            panel.mode === 'charge'
+              ? `<button type="button" class="ui-btn ui-btn-primary" data-action="dice-apply-charge">${reachable.length?'Move up to '+live.chargeInches+'″':'End attempt'}</button>`
+              : ''
+          }
           ${
             panel.stage === 'weapon'
               ? `<button type="button" class="ui-btn ui-btn-primary" data-action="dice-start-hits" ${ctx.weapon ? '' : 'disabled'}>${esc(advanceLabel)}</button>`
@@ -445,13 +487,9 @@ export function renderDiceRollerPanel(state) {
               ? `<button type="button" class="ui-btn ui-btn-primary" data-action="dice-apply-wounds">Apply ${panel.applyResult.woundsApplied}W to target</button>`
               : ''
           }
-          ${panel.stage === 'done' ? `<button type="button" class="ui-btn ui-btn-ghost" data-action="dice-close">Close</button>` : ''}
-        </div>
-        ${
-          panel.log?.length
-            ? `<details class="dice-log"><summary>Roll log</summary><ul>${panel.log.map((l) => `<li>${esc(l)}</li>`).join('')}</ul></details>`
-            : ''
-        }
+          ${panel.stage === 'done' ? `<button type="button" class="ui-btn ui-btn-ghost" data-action="dice-close">${panel.applyResult?.woundsApplied?'Discard':'Done'}</button>` : ''}
+        ${panel.mode==='advance'&&ctx.unitKey?'<button class="ui-btn ui-btn-primary" data-advance-unit>Use +'+live.advanceInches+'″ move</button>':''}
+        ${free||panel.mode==='advance'?'<button class="ui-btn ui-btn-primary" data-action="dice-close">Done</button>':''}
       </div>
     </div>`;
 }
@@ -464,6 +502,13 @@ export function bindDiceRollerEvents(root, state, dispatch) {
     panelEl.style.left=Math.max(0,Math.min(x,innerWidth-panelEl.offsetWidth-4))+'px';
     panelEl.style.top=Math.max(0,Math.min(y,innerHeight-panelEl.offsetHeight-4))+'px';
   };
+  panelEl.querySelector('[data-fold]').onclick=()=>{
+    rollerMinimized=!rollerMinimized;
+    panelEl.classList.toggle('is-mini',rollerMinimized);
+    panelEl.querySelector('[data-fold]').textContent=rollerMinimized?'Resume':'Minimize';
+    fit(parseFloat(panelEl.style.left),parseFloat(panelEl.style.top));
+  };
+  panelEl.querySelectorAll('[data-face]').forEach(b=>b.onclick=()=>dispatch({type:'DICE_SELECT_GROUP',group:'face',face:Number(b.dataset.face)}));
   fit(parseFloat(panelEl.style.left),parseFloat(panelEl.style.top));
   panelEl.querySelectorAll('[data-action="dice-close"]').forEach(el=>el.onclick=()=>dispatch({type:'DICE_CLOSE'}));
   const form=panelEl.querySelector('.pool-builder');
@@ -570,9 +615,13 @@ export function bindDiceRollerEvents(root, state, dispatch) {
   root.querySelector('[data-action="dice-reroll-all"]')?.addEventListener('click', () =>
     dispatch({ type: 'DICE_REROLL_ALL' }),
   );
-  root.querySelector('[data-action="dice-start-hits"]')?.addEventListener('click', () =>
-    dispatch({ type: 'DICE_START_HITS' }),
-  );
+  root.querySelector('[data-action="dice-start-hits"]')?.addEventListener('click',()=>{
+    if(state.dicePanel.context.indirect&&!confirm('Confirm the firing unit is unengaged, did not advance and can target this unit indirectly. It cannot start an action after shooting.'))return;
+    dispatch({type:'DICE_START_HITS',confirmIndirect:true});
+  });
+  if(state.dicePanel.stage==='hit' && state.dicePanel.context.indirect)
+    panelEl.querySelectorAll('[data-action^="dice-reroll"]').forEach(el=>el.disabled=true);
+  panelEl.querySelector('[data-advance-unit]')?.addEventListener('click',()=>dispatch({type:'APPLY_ADVANCE'}));
   root.querySelector('[data-action="dice-advance"]')?.addEventListener('click', () =>
     dispatch({ type: 'DICE_ADVANCE_STAGE' }),
   );
@@ -618,30 +667,12 @@ export function bindDiceRollerEvents(root, state, dispatch) {
     });
     dispatch({ type: 'DICE_CLOSE' });
   });
-  root.querySelector('[data-action="dice-apply-charge"]')?.addEventListener('click', () => {
-    const panel = state.dicePanel;
-    if (!panel || panel.mode !== 'charge') return;
-    const inches = Number(panel.live?.chargeInches ?? panel.summary?.chargeInches) || 0;
-    const player = panel.context?.player;
-    const unitId = panel.context?.unitId;
-    const unitKey = panel.context?.unitKey;
-    if (!player || !unitId) return;
-    dispatch({
-      type: 'APPLY_CHARGE_ROLL',
-      player,
-      unitId,
-      unitKey,
-      inches,
-      targetPlayer: state.combat?.target?.player || null,
-      targetUnitId: state.combat?.target?.unitId || null,
-    });
-    dispatch({
-      type: 'SHOW_TOAST',
-      message: `${panel.context.unitName || 'Unit'} charge move set to ${inches}".`,
-      tone: 'good',
-    });
-    dispatch({ type: 'DICE_CLOSE' });
-  });
+  const chargeButton=panelEl.querySelector('[data-action=dice-apply-charge]');
+  if(chargeButton)chargeButton.onclick=()=>{
+    if(!panelEl.querySelector('[data-charge-to]:enabled'))return dispatch({type:'DICE_CLOSE',declined:true});
+    const targets=[...panelEl.querySelectorAll('[data-charge-to]:checked')].map(el=>el.value);
+    dispatch({type:'APPLY_CHARGE_ROLL',targets});
+  };
   root.querySelectorAll('[data-action="dice-attack-option"]').forEach((btn) => {
     btn.addEventListener('click', () =>
       dispatch({ type: 'DICE_SET_ATTACK_OPTION', key: btn.dataset.key }),

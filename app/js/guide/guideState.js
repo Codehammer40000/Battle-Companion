@@ -1,4 +1,4 @@
-import { checkAttack, inSynapse } from '../battleSim/checks.js';
+import { chargeDistances, chargeFinishProblem, checkAttack, inSynapse } from '../battleSim/checks.js';
 import { buildFullGuideFlow } from './phaseFlow.js';
 import {
   parseRosterJson,
@@ -389,7 +389,7 @@ function clearChargeFlagsForPlayer(battleMap, playerKey) {
       ...entry,
       chargeRoll: null,
       chargedThisTurn: false,
-      chargeTarget: null,
+      chargeTarget: null,chargeTargets:[],
     };
     changed = true;
   }
@@ -698,7 +698,13 @@ function clearPlayerArmyExtras(state, playerKey) {
   return { battleReady, deadUnits, unitWounds, leaderAttachments, woundKilledUnits, battleShocked, score };
 }
 
+function chargeNotice(state,message){
+  return {...state,toast:{id:'charge-'+Date.now(),message,tone:'warn'}};
+}
+
 export function guideReducer(state, action) {
+  if(state.battleMap?.pendingCharge && /^(NEXT_STEP|PREV_STEP|GOTO_STEP|SET_MAP_LAYOUT|MAP_FLIP_HORIZONTAL|MAP_ROTATE_90|MAP_RESET_ORIENTATION|MAP_WITHDRAW_UNIT|MAP_ROTATE_MODEL|LOAD_ARMY|CLEAR_ARMY)$/.test(action.type))
+    return chargeNotice(state,'Finish or cancel the pending charge first.');
   switch (action.type) {
     case 'LOAD_ARMY': {
       const army = normalizeArmy(parseRosterJson(action.json));
@@ -735,7 +741,8 @@ export function guideReducer(state, action) {
         ...next,
         flow,
         stepIndex: preserveStepIndex(state, flow),
-        battleMap: { ...battleMap, unitsOnMap, losPreview: null },
+        battleMap: { ...battleMap, unitsOnMap, losPreview: null,
+          spentShots:(battleMap.spentShots||[]).filter(id=>!id.startsWith(key+':')) },
       };
     }
 
@@ -824,6 +831,7 @@ export function guideReducer(state, action) {
         roundSnapshots,
         combat: null,
         dicePanel: null,
+        battleMap:{...state.battleMap,selectedWeapon:null},
       });
       next = clearChargeFlagsIfNeeded(next, state.stepIndex, nextIndex);
       next = awardCpForStepIndex(next, nextIndex);
@@ -839,6 +847,7 @@ export function guideReducer(state, action) {
         roundSnapshots,
         combat: null,
         dicePanel: null,
+        battleMap:{...state.battleMap,selectedWeapon:null},
       });
       next = clearChargeFlagsIfNeeded(next, state.stepIndex, prevIndex);
       next = awardCpForStepIndex(next, prevIndex);
@@ -854,6 +863,7 @@ export function guideReducer(state, action) {
         roundSnapshots,
         combat: null,
         dicePanel: null,
+        battleMap:{...state.battleMap,selectedWeapon:null},
       });
       next = clearChargeFlagsIfNeeded(next, state.stepIndex, gotoIndex);
       next = awardCpForStepIndex(next, gotoIndex);
@@ -986,25 +996,20 @@ export function guideReducer(state, action) {
         const remaining = getRemainingModels(u, getUnitWoundsTaken(state, active.player, u.id));
         if (remaining <= 0 || isUnitDead(state, active.player, u.id)) continue;
         list.forEach((w, i) => {
-          let equipped = Math.max(1, Number(w.count) || 1);
-          // Stale armies / missing count: recover from modelComposition via sourceModel
-          if (equipped <= 1 && w.sourceModel && Array.isArray(u.modelComposition)) {
-            const row = u.modelComposition.find(
-              (c) =>
-                c.name === w.sourceModel ||
-                c.name?.includes(w.sourceModel) ||
-                w.sourceModel.includes(c.name),
-            );
-            if (row && Number(row.count) > equipped) equipped = Number(row.count);
-          }
-          const test = check?.(u.id,w);
-          if (test && !test.count) {
-            blocked.push({id:u.id, index:i, reason:test.reason});
+          const equipped=Math.max(1,Number(w.count)||1);
+          const test=check?.(u.id,w);
+          const single=getUnitInitialModelCount(u)===1;
+          const shotKey=/\bone[ -]shot\b/i.test(w.keywords||'') ? active.player+':'+u.id+':'+kind+':'+i : null;
+          const spent=shotKey && state.battleMap.spentShots?.includes(shotKey);
+          if(spent || (test && !test.count)){
+            const distance=Number.isFinite(test?.nearest)?' · '+test.nearest.toFixed(1)+'″ away':'';
+            const reason=spent?'One Shot already spent':test.reason+distance;
+            blocked.push({id:u.id,index:i,name:w.name,unit:u.name,reason,spent:!!spent});
             return;
           }
-          const firers = Math.min(equipped, remaining, test?.count ?? Infinity);
+          const firers=single?equipped:Math.min(equipped,remaining,test?.count??Infinity);
           weapons.push({
-            ...w,
+            ...w,shotKey,indirect:!!test?.indirect,
             s: boosted && Number(w.s) ? String(Number(w.s)+1) : w.s,
             count: firers,
             firers,
@@ -1018,13 +1023,15 @@ export function guideReducer(state, action) {
       const choice = action.unitId ? action : state.battleMap.selectedWeapon;
       const failed = blocked.find(b=>b.id===choice?.unitId && b.index===Number(choice.weaponIndex)) ||
         (!weapons.length && blocked[0]);
-      if (failed) return { ...state, attackWarning: failed.reason };
+      if(failed?.spent && choice?.unitId===failed.id && Number(choice.weaponIndex)===failed.index)
+        return {...state,toast:{id:'spent-'+Date.now(),message:failed.name+' · One Shot already spent',tone:'warn'}};
+      if(failed && !failed.spent)return {...state,attackWarning:failed.reason};
       if (!weapons.length) {
         return {
           ...state,
           toast: {
             id: `toast-${Date.now()}`,
-            message: `No ${isFight ? 'melee' : 'ranged'} weapons on that unit.`,
+            message: blocked[0]?.reason || `No ${isFight ? 'melee' : 'ranged'} weapons on that unit.`,
             tone: 'warn',
           },
         };
@@ -1117,7 +1124,9 @@ export function guideReducer(state, action) {
         targetKeywords: [...keywordSet],
         targetModelCount,
       });
-      return { ...state, dicePanel: refineDicePanel(openAttackDicePanel(context, { deferRoll: !weapon })) };
+      context.unavailable=blocked;
+      context.indirect=!!context.weapon.indirect;
+      return {...state,dicePanel:openAttackDicePanel(context,{deferRoll:true})};
     }
 
     case 'DICE_OPEN_LD': {
@@ -1142,7 +1151,20 @@ export function guideReducer(state, action) {
     }
 
     case 'DICE_OPEN_ADVANCE': {
-      return { ...state, dicePanel: refineDicePanel(openAdvanceDicePanel()) };
+      const panel=openAdvanceDicePanel(),key=state.battleMap.selectedUnitKey;
+      const e=state.battleMap.unitsOnMap[key],step=state.flow[state.stepIndex];
+      if(e && step?.phase==='movement' && combatSide(state)===e.player){
+        panel.context.unitKey=key;
+        panel.context.unitName=findUnitInArmy(state[e.player].army,e.unitId)?.name;
+      }
+      return {...state,dicePanel:panel};
+    }
+    case 'APPLY_ADVANCE':{
+      const panel=state.dicePanel,map=state.battleMap,step=state.flow[state.stepIndex];
+      const key=panel?.context.unitKey,e=map.unitsOnMap[key];
+      if(!e||panel?.mode!=='advance'||step?.phase!=='movement')return state;
+      return {...state,dicePanel:null,battleMap:{...map,unitsOnMap:{...map.unitsOnMap,[key]:{
+        ...e,advanceRound:step.round,advanceInches:panel.live.advanceInches}}}};
     }
 
     case 'DICE_OPEN_CHARGE': {
@@ -1161,70 +1183,53 @@ export function guideReducer(state, action) {
           },
         };
       }
-      const unit = findUnitInArmy(state[player]?.army, unitId);
-      const key = unitKey || mapUnitKey(player, unitId);
-      return {
-        ...state,
-        dicePanel: refineDicePanel(
-          openChargeDicePanel({
-            player,
-            unitId,
-            unitName: unit?.name || entry?.name || 'Unit',
-            unitKey: key,
-          }),
-        ),
-      };
+      const step=state.flow[state.stepIndex];
+      if(!entry || step?.phase!=='charge' || entry.player!==combatSide(state))return chargeNotice(state,'Select a deployed unit from the acting army.');
+      if(battleMap.pendingCharge)return chargeNotice(state,'Finish or cancel the pending charge first.');
+      if(battleMap.declared?.[unitKey]===step.instance)return chargeNotice(state,'This unit already declared a charge.');
+      if(entry.advanceRound===step.round)return chargeNotice(state,'This unit advanced this turn.');
+      const enemies=chargeDistances(state,entry);
+      if(!enemies.length || enemies[0].distance>12.00001)return chargeNotice(state,'No enemy within 12″.');
+      if(enemies[0].distance<=2.00001)return chargeNotice(state,'Already engaged. Select a different unit.');
+      const unit=findUnitInArmy(state[player]?.army,unitId);
+      return {...state,battleMap:{...battleMap,declared:{...battleMap.declared,[unitKey]:step.instance}},
+        dicePanel:openChargeDicePanel({player,unitId,unitName:unit.name,unitKey})};
     }
-
     case 'APPLY_CHARGE_ROLL': {
-      const battleMap = state.battleMap || createEmptyBattleMap();
-      const inches = Math.max(0, Math.floor(Number(action.inches) || 0));
-      const unitKey = action.unitKey || mapUnitKey(action.player, action.unitId);
-      const entry = battleMap.unitsOnMap?.[unitKey];
-      if (!entry) {
-        return {
-          ...state,
-          toast: {
-            id: `toast-${Date.now()}`,
-            message: 'Deploy that unit on the map before setting a charge move.',
-            tone: 'warn',
-          },
-        };
-      }
-      let combat = state.combat;
-      if (action.targetPlayer && action.targetUnitId) {
-        combat = {
-          active: { player: action.player, unitId: action.unitId },
-          target: { player: action.targetPlayer, unitId: action.targetUnitId },
-        };
-      } else if (!combat?.active) {
-        combat = {
-          active: { player: action.player, unitId: action.unitId },
-          target: combat?.target || null,
-        };
-      }
-      return {
-        ...state,
-        combat,
-        battleMap: {
-          ...battleMap,
-          unitsOnMap: {
-            ...battleMap.unitsOnMap,
-            [unitKey]: {
-              ...entry,
-              chargeRoll: inches,
-              chargedThisTurn: true,
-              chargeTarget:
-                action.targetPlayer && action.targetUnitId
-                  ? { player: action.targetPlayer, unitId: action.targetUnitId }
-                  : entry.chargeTarget || null,
-            },
-          },
-          selectedUnitKey: unitKey,
-        },
-      };
+      const panel=state.dicePanel,map=state.battleMap;
+      if(panel?.mode!=='charge'||map.pendingCharge)return state;
+      const key=panel.context.unitKey,entry=map.unitsOnMap[key],roll=panel.live.chargeInches;
+      if(!entry||entry.player!==combatSide(state))return state;
+      const eligible=chargeDistances(state,entry).filter(t=>t.distance<=Math.min(12,roll)+.00001);
+      const targets=[...new Set(action.targets||[])];
+      if(!targets.length||targets.some(k=>!eligible.some(t=>t.key===k)))return chargeNotice(state,'Choose a reachable target first.');
+      const pendingCharge={key,targets,origin:entry.models,roll};
+      const models=entry.models.map(m=>({...m,chargeTravel:0}));
+      return {...state,dicePanel:null,battleMap:{...map,pendingCharge,selectedUnitKey:key,
+        unitsOnMap:{...map.unitsOnMap,[key]:{...entry,models,chargeRoll:roll,chargedThisTurn:false}}}};
+    }
+    case 'FINISH_CHARGE':
+    case 'CANCEL_CHARGE': {
+      const map=state.battleMap,c=map.pendingCharge;
+      if(!c)return state;
+      const entry=map.unitsOnMap[c.key],finish=action.type==='FINISH_CHARGE';
+      const issue=finish&&chargeFinishProblem(state);
+      if(issue)return chargeNotice(state,issue);
+      const updated={...entry,models:finish?entry.models:c.origin,chargedThisTurn:finish,
+        chargeTargets:finish?c.targets:[],chargeRoll:finish?c.roll:null};
+      return {...state,battleMap:{...map,pendingCharge:null,unitsOnMap:{...map.unitsOnMap,[c.key]:updated}}};
     }
 
+    case 'DICE_START_HITS': {
+      const panel=state.dicePanel;
+      if(panel?.stage!=='weapon')return state;
+      const key=panel.context.weapon?.shotKey;
+      const spent=state.battleMap.spentShots||[];
+      if(key && spent.includes(key))return {...state,toast:{id:'spent-'+Date.now(),message:'One Shot already spent',tone:'warn'}};
+      if(panel.context.indirect && !action.confirmIndirect)return chargeNotice(state,'Confirm eligibility for indirect fire.');
+      const dicePanel=dicePanelReducer(panel,action);
+      return {...state,dicePanel,battleMap:key?{...state.battleMap,spentShots:[...spent,key]}:state.battleMap};
+    }
     case 'DICE_CLOSE':
     case 'DICE_FREE_ROLL':
     case 'DICE_SET_TARGET':
@@ -1239,7 +1244,6 @@ export function guideReducer(state, action) {
     case 'DICE_REMOVE_SELECTED':
     case 'DICE_REROLL_ALL':
     case 'DICE_PICK_WEAPON':
-    case 'DICE_START_HITS':
     case 'DICE_RESOLVE_SUSTAINED':
     case 'DICE_SET_ATTACK_OPTION':
     case 'DICE_REROLL_FAILED':
@@ -2135,7 +2139,7 @@ export function guideReducer(state, action) {
       const same =
         cur &&
         next &&
-        cur.unitId === next.unitId &&
+        cur.player === next.player && cur.unitId === next.unitId &&
         cur.weaponIndex === next.weaponIndex;
       const selectedWeapon = same ? null : next;
 
@@ -2146,7 +2150,7 @@ export function guideReducer(state, action) {
         const stepPlayer = combatSide(state);
         if (!stepPlayer || action.player === stepPlayer) {
           combat = {
-            active: { player: action.player, unitId: action.unitId },
+            active: { player: action.player, unitId: getUnitGroupInfo(state[action.player]?.army, state.leaderAttachments?.[action.player] || {}, action.unitId).groupId },
             target: combat?.target || null,
           };
         }
@@ -2180,11 +2184,21 @@ export function guideReducer(state, action) {
       const entry = battleMap.unitsOnMap?.[action.unitKey];
       if (!entry) return state;
       const moveMap = new Map((action.moves || []).map((m) => [m.id, m]));
+      const charging=state.flow[state.stepIndex]?.phase==='charge';
+      if(charging){
+        const c=battleMap.pendingCharge;
+        if(!c || c.key!==action.unitKey)return chargeNotice(state,'Roll and select charge targets before moving this unit.');
+        for(const m of entry.models){
+          const to=moveMap.get(m.id);
+          if(to && (m.chargeTravel||0)+Math.hypot(m.x-to.x,m.y-to.y)>c.roll+.00001)
+            return chargeNotice(state,'Move exceeds the '+c.roll+'″ charge budget.');
+        }
+      }
       const models = entry.models.map((m) => {
         const next = moveMap.get(m.id);
         if (!next) return m;
         const step=state.flow[state.stepIndex];
-        const travelled=step?.phase==='movement' ? {
+        const travelled=charging?{chargeTravel:(m.chargeTravel||0)+Math.hypot(m.x-next.x,m.y-next.y)}:step?.phase==='movement' ? {
           moveKey:step.instance,
           moved:(m.moveKey===step.instance?m.moved:0)+Math.hypot(m.x-next.x,m.y-next.y)
         } : {};

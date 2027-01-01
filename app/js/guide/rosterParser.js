@@ -220,19 +220,12 @@ function pickPrimaryStats(profiles, unitName) {
 
 /**
  * Collect weapon profiles with equipped model counts from New Recruit / BSData.
- * Prefer selection.number; for upgrades under a multi-model entry, never under-count
- * below the parent model.number (some exports leave upgrade.number at 1).
+ * New Recruit gives absolute equipment quantities, including single upgrades.
  */
 function collectWeapons(sel, typeName, out = [], sourceModel = '', parentModelCount = null) {
-  const modelName =
-    sel.type === 'model' ? sel.name || sourceModel : sourceModel;
-  const modelCountForChildren =
-    sel.type === 'model' ? Math.max(1, Number(sel.number) || 1) : parentModelCount;
-  const ownCount = Math.max(1, Number(sel.number) || 1);
-  const equippedCount =
-    sel.type === 'upgrade' && parentModelCount && parentModelCount > ownCount
-      ? parentModelCount
-      : ownCount;
+  const modelName = sel.type === 'model' ? sel.name || sourceModel : sourceModel;
+  const modelCountForChildren=sel.type==='model'?Number(sel.number)||1:parentModelCount;
+  const equippedCount=Math.max(1,Number(sel.number)||modelCountForChildren||1);
 
   for (const profile of sel.profiles || []) {
     if (profile.typeName !== typeName) continue;
@@ -264,14 +257,12 @@ export function backfillWeaponCounts(unit) {
   const fixList = (weapons) =>
     (weapons || []).map((w) => {
       const current = Math.max(0, Number(w.count) || 0);
-      if (current > 1) return { ...w, count: current };
+      if (current > 0) return { ...w, count: current };
       let next = current > 0 ? current : 1;
       if (w.sourceModel && comp.length) {
         const row = comp.find(
           (c) =>
-            c.name === w.sourceModel ||
-            c.name?.includes(w.sourceModel) ||
-            w.sourceModel.includes(c.name),
+            c.name === w.sourceModel,
         );
         if (row && Number(row.count) > next) next = Number(row.count);
       }

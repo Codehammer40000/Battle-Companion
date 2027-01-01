@@ -75,9 +75,10 @@ export function checkAttack(state) {
     const pool=rows.filter(r=>r.id===id);
     const nearest=Math.min(...pool.map(r=>r.distance));
     const candidates=pool.filter(r=>r.distance<=range+0.00001 && r.visible);
+    const indirect=!melee && !candidates.length && /indirect fire/i.test(weapon.keywords||'') && nearest<=range;
     const reason=!Number.isFinite(nearest)?'Check placement on the board':
       !Number.isFinite(range)?'Unknown range':nearest>range+0.00001?'Out of range':layout.diagram?'Diagram only — confirm line of sight manually':'No clear line in range';
-    return {count:candidates.length,reason,nearest,range};
+    return {count:indirect?pool.filter(r=>r.distance<=range).length:candidates.length,indirect,reason,nearest,range};
   };
 }
 
@@ -90,7 +91,7 @@ export function moveWarning(state,action) {
     const m=e.models.find(x=>x.id===to.id);
     if (!m) continue;
     const u=state[e.player].army.units.find(x=>x.id===m.unitId);
-    const limit=parseFloat(u?.stats.M);
+    const limit=parseFloat(u?.stats.M)+(e.advanceRound===state.flow[state.stepIndex].round?e.advanceInches||0:0);
     const used=m.moveKey===state.flow[state.stepIndex].instance ? m.moved : 0;
     if (Number.isFinite(limit)) excess=Math.max(excess, used+Math.hypot(to.x-m.x,to.y-m.y)-limit);
   }
@@ -110,4 +111,37 @@ export function incoherentUnits(state) {
     })) problems.push(state[e.player].army?.units.find(u=>u.id===e.unitId)?.name || e.unitId);
   }
   return problems;
+}
+
+// The roll is a budget. A charge only takes effect after the player finishes moving.
+export function chargeDistances(state,entry) {
+  if(!entry)return [];
+  const l=getActiveBattleLayout(state.battleMap);
+  const on=m=>m.x>=0&&m.x<=l.width&&m.y>=0&&m.y<=l.height;
+  const friendly=entry.models.filter(on);
+  return Object.entries(state.battleMap.unitsOnMap).filter(([,e])=>e.player!==entry.player)
+    .map(([key,e])=>{
+      const models=e.models.filter(on);
+      const distance=Math.min(...friendly.flatMap(m=>models.map(n=>gapInches(m,n))));
+      const name=state[e.player].army.units.find(u=>u.id===e.unitId)?.name||e.unitId;
+      return {key,name,distance,models};
+    }).filter(t=>Number.isFinite(t.distance)).sort((a,b)=>a.distance-b.distance);
+}
+
+export function chargeFinishProblem(state) {
+  const map=state.battleMap,c=map.pendingCharge;
+  if(!c)return 'No charge in progress.';
+  const e=map.unitsOnMap[c.key];
+  if(!e)return 'The charging unit is missing.';
+  const enemies=chargeDistances(state,e);
+  const targets=enemies.filter(t=>c.targets.includes(t.key));
+  if(targets.length!==c.targets.length || targets.some(t=>t.distance>2.00001))return 'End within 2″ of every chosen target.';
+  if(enemies.some(t=>t.distance<=2.00001&&!c.targets.includes(t.key)))return 'An unselected enemy is engaged.';
+  const models=targets.flatMap(t=>t.models);
+  for(const m of e.models){
+    const before=c.origin.find(o=>o.id===m.id);
+    if(!before || !models.some(n=>gapInches(m,n)<gapInches(before,n)-.00001))
+      return 'Each model must finish closer to a chosen enemy.';
+  }
+  return '';
 }

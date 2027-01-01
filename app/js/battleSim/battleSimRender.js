@@ -247,7 +247,7 @@ function phaseHint(state) {
   if (step.phase === 'shooting') return 'Click your unit (attacker) · Click enemy (target) · Check LoS & weapons.';
   if (step.phase === 'fight') return 'Select fighters · Resolve attacks on the table · Track wounds here.';
   if (step.phase === 'movement') return 'Select a unit · Drag models · Use move rings as a guide.';
-  if (step.phase === 'charge') return 'Select unit · Charge (2D6) · Move up to that many inches into Engagement Range.';
+  if (step.phase === 'charge') return state.battleMap.pendingCharge?'Move each model closer · Engage all chosen targets · Finish or cancel':'Within 12″ · Check advance or fall back · Declare once, then choose targets';
   if (step.phase === 'command') return 'Both sides gain Core CP · Resolve battle-shock & command abilities.';
   return step.detail || '';
 }
@@ -330,12 +330,16 @@ function renderSimChrome(state) {
   const fightStage=step?.instance && fight?.key===step.instance ? fight.stage : 'Pile in';
   const sw=state.battleMap?.selectedWeapon;
   let blocked=false;
-  if (sw && state.combat?.active && state.combat?.target && step?.phase==='shooting') {
-    const w=state[state.combat.active.player].army.units.find(u=>u.id===sw.unitId)?.rangedWeapons[sw.weaponIndex];
+  if (sw && state.combat?.active && state.combat?.target && ['shooting','fight'].includes(step?.phase)) {
+    const w=state[state.combat.active.player].army.units.find(u=>u.id===sw.unitId)?.[step.phase==='fight'?'meleeWeapons':'rangedWeapons']?.[sw.weaponIndex];
     const test=w && checkAttack(state)?.(sw.unitId,w);
     blocked=!!test && !test.count;
-    if (test) hint=w.name+' · '+(test.count?Math.min(test.count,w.count||1)+' possible firer(s)':test.reason)+
+    if (test) hint=w.name+' · '+(test.indirect?'Indirect fire':test.count?test.count+' eligible model(s)':test.reason)+
       (Number.isFinite(test.nearest)?' · nearest '+test.nearest.toFixed(1)+'″':'');
+  }
+  if(state.started && state.stepIndex===state.flow.length-1){
+    const left=totalScore(p1.score),right=totalScore(p2.score);
+    hint='Final VP · '+left+' – '+right+' · '+(left===right?'Tied':(left>right?p1:p2).name+' leads')+' · Review Mission or export from Table';
   }
   const session = state.session || {};
 
@@ -344,7 +348,7 @@ function renderSimChrome(state) {
       <div class="pro-chrome-top">
         <div class="pro-brand-block">
           <div class="sim-brand">Battle Companion</div>
-          <span class="pro-edition-badge">2.2 Beta</span>
+          <span class="pro-edition-badge">2.3 Beta</span>
         </div>
         <div class="pro-session-chip" title="Shared table session">
           <span class="pro-session-dot role-${esc(session.role || 'solo')}"></span>
@@ -414,7 +418,7 @@ function renderSimChrome(state) {
       <div class="pro-context-bar">
         <span class="pro-context-label">Now</span>
         <span class="pro-context-hint">${step?.phase==='fight' ? `<select aria-label="Fight step" data-fight-stage>${['Pile in','Fights First','Remaining fights','Consolidate','End fight'].map(t=>`<option ${t===fightStage?'selected':''}>${t}</option>`).join('')}</select>
-          <button class="ui-btn" data-action="fight-side">P${combatSide(state)==='player1'?1:2} acting · Switch</button>` : esc(hint)}</span>
+          <button class="ui-btn" data-action="fight-side">P${combatSide(state)==='player1'?1:2} acting · Switch</button> ${sw && state.combat?.target?esc(hint):'Pick fighter → target → Roll fight'}` : esc(hint)}</span>
         ${renderRollAttacksBtn(state,blocked)}
         ${renderChargeRollBtn(state)}
         <button type="button" class="ui-btn ui-btn-ghost ui-btn-tiny" data-action="dice-open-generic" title="Ad hoc dice tray">Dice</button>
@@ -672,13 +676,16 @@ function renderChargeRollBtn(state) {
   const entry = state.battleMap?.selectedUnitKey
     ? state.battleMap.unitsOnMap?.[state.battleMap.selectedUnitKey]
     : null;
-  const rolled = entry?.chargeRoll != null ? Number(entry.chargeRoll) : null;
-  const label = rolled != null ? `Charge ${rolled}"` : 'Charge 2D6';
-  const title =
-    rolled != null
-      ? `Charge move set to ${rolled}" — click to re-roll 2D6`
-      : 'Select a unit, then roll 2D6 for charge range (becomes M this phase)';
-  return `<button type="button" class="ui-btn ${rolled != null ? 'ui-btn-ghost' : 'ui-btn-primary'} ui-btn-tiny" data-action="dice-open-charge" title="${esc(title)}">${esc(label)}</button>`;
+  const pending=state.battleMap.pendingCharge;
+  if(pending){
+    const models=state.battleMap.unitsOnMap[pending.key].models;
+    const left=Math.max(0,pending.roll-Math.max(...models.map(m=>m.chargeTravel||0)));
+    return `<strong>${left.toFixed(1)}″ left</strong><button class="ui-btn ui-btn-primary" data-action="finish-charge">Finish charge</button>
+    <button class="ui-btn" data-action="cancel-charge">Cancel move</button>`;
+  }
+  const spent=state.battleMap.declared?.[state.battleMap.selectedUnitKey]===step.instance;
+  const eligible=entry && entry.player===combatSide(state) && !spent;
+  return `<button type="button" class="ui-btn ui-btn-primary" data-action="dice-open-charge" ${eligible?'':'disabled'}>${spent?'Declared':eligible?'Declare · 2D6':'Select friendly unit'}</button>`;
 }
 
 function collectModelHighlights(state) {
@@ -886,6 +893,11 @@ function getSelectedRadii(state) {
   const groupUnits = getCombatDisplayUnits(army, attachments, groupUnitId);
   const groupIds = new Set(groupUnits.map((u) => u.id));
   const sw = bm.selectedWeapon;
+  const swInGroup = sw && (!sw.player || sw.player === entry.player) &&
+    Number.isInteger(sw.weaponIndex) && groupIds.has(sw.unitId);
+  if (isFightAction && swInGroup && !modelBelongsToUnit(model,sw.unitId)) {
+    model = entry.models.find(m => modelBelongsToUnit(m,sw.unitId)) || model;
+  }
 
   const radii = [];
   const baseR = Number(model.radiusIn) || 0;
@@ -896,7 +908,7 @@ function getSelectedRadii(state) {
       x: model.x,
       y: model.y,
       // Measure from base edge, not center
-      radius: Math.max(0,parseMoveInches(moveUnit?.statsLine, moveUnit?.stats) -
+      radius: Math.max(0,parseMoveInches(moveUnit?.statsLine, moveUnit?.stats) + (entry.advanceRound===step.round?entry.advanceInches||0:0) -
         (model.moveKey===step.instance ? model.moved : 0)) + baseR,
     });
   }
@@ -909,7 +921,7 @@ function getSelectedRadii(state) {
         x: model.x,
         y: model.y,
         // Charge roll replaces M for this phase — measure from base edge
-        radius: chargeInches + baseR,
+        radius: Math.max(0,chargeInches-(model.chargeTravel||0)) + baseR,
         label: `Charge ${chargeInches}"`,
       });
     }
@@ -958,7 +970,7 @@ function getSelectedRadii(state) {
     }
   };
 
-  const swInGroup = sw && Number.isInteger(sw.weaponIndex) && groupIds.has(sw.unitId);
+  if (isFightAction) return radii;
 
   if (swInGroup) {
     const unit = findUnitInArmy(army, sw.unitId);
@@ -1327,6 +1339,8 @@ function bindBattleSimEvents(root, state, dispatch) {
   onTool('edit-board',()=>editBattlefield(state,dispatch));
   onTool('link-table',()=>dispatch({type:'LINK_TABLE',pass:true}));
   onTool('link-settings',()=>dispatch({type:'LINK_TABLE'}));
+  onTool('finish-charge',()=>dispatch({type:'FINISH_CHARGE'}));
+  onTool('cancel-charge',()=>dispatch({type:'CANCEL_CHARGE'}));
   onTool('mission',()=>openMission(state,dispatch));
   onTool('undo',()=>dispatch({type:'UNDO_ACTION'}));
   onTool('focus-map',()=>{
@@ -1611,6 +1625,7 @@ function bindBattleSimEvents(root, state, dispatch) {
         type: 'MAP_SELECT_WEAPON',
         unitId: btn.dataset.unitId,
         weaponIndex: Number(btn.dataset.weaponIndex),
+        player:btn.dataset.player,
       });
     });
   });

@@ -1,4 +1,4 @@
-# Battle Companion 2.1 • tabletop beta
+# Battle Companion 2.3 • tabletop beta
 
 A two-player tabletop companion for local and linked screens. Download **play.html** from the development branch and open it in a desktop browser. The file contains the board and scripts. Keep the same file location and browser for local saves.
 
@@ -10,6 +10,13 @@ A two-player tabletop companion for local and linked screens. Download **play.ht
 4. Choose first player, begin and deploy. Staged models start outside the board. Drag one model, right-drag its group or switch the drag mode. Select a rectangular vehicle and click **Est. hull** to enter measured inches. Dimensions apply to the current placement.
 5. Use **Rules** for reminders, **OC** for terrain objective totals, **Synapse** for source ranges and **Focus** to hide panels. Use the score controls after checking mission timing. Ready adds 10 separately from primary.
 6. Select a shooter, profile and target. Review possible firers, range and line of sight before rolling. Confirm an exception only when appropriate. The mission log records overrides and resource changes. Use open dice for manual rulings.
+
+## Combat
+
+- In Shooting or Fight, select the attacking group and a target. Pick a weapon on the datasheet or open the roller to compare profiles. Attached leaders have their own entries. Check eligible models, equipped copies and modifiers before rolling.
+- In Charge, select targets before rolling. Move the models and confirm the charge. Cancelling after rolling restores positions and spends the attempt.
+- Minimize the tray to inspect the board. Select matching dice by value or select failures to reroll. Apply damage before leaving the attack. Use the free roller for exceptions.
+- For matches started on older versions, import the original JSON in a new match to refresh weapon quantities. Existing saves retain imported data.
 
 ## Recovery
 
